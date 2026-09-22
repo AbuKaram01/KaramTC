@@ -1,0 +1,117 @@
+# SPDX-FileCopyrightText: 2026 AbuKaram01
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Maintainer: AbuKaram01 <AbuKaram01@users.noreply.github.com>
+#
+# Two packages from one source: textrium (CPU) and textrium-cuda (GPU-accelerated speech recognition).
+#
+# Local builds: packaging/build-arch.sh makes the source tarball from your checkout (laid out
+# like GitHub's release archive) and runs makepkg here. For the AUR, tag a release on GitHub,
+# replace 'SKIP' with the tarball's sha256 (makepkg -g) and generate .SRCINFO with:
+#     makepkg --printsrcinfo > .SRCINFO
+#
+# Like the .deb/.rpm, the app's own dependencies (PyMuPDF, Pillow, PyGObject, GTK4, libadwaita,
+# Tesseract) are Arch packages. Only the speech engine for the Audio/Video tab (faster-whisper) is
+# not in the official repositories, and neither are the packages of the Articles and Telegram tabs
+# (trafilatura, playwright, telethon): on install, a private venv is created in /opt/textrium/venv and
+# they are pip-installed there (the cuda package adds NVIDIA's cuBLAS and cuDNN). That needs
+# internet access; without it Textrium still works, except for the Audio/Video, Articles and Telegram
+# tabs. The Chromium for pages that need JavaScript is downloaded from the program. The venv is
+# redone automatically when Arch upgrades Python to a new minor version (see textrium.hook), since
+# a venv can't survive that.
+#
+# Keep pkgver in sync with VERSION in src/config.py (build-arch.sh checks).
+
+pkgbase=textrium
+pkgname=('textrium' 'textrium-cuda')
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Independent text tools in one desktop app - copy text out of images, PDFs and recordings, and save web articles and Telegram channels'
+arch=('x86_64')
+url='https://github.com/AbuKaram01/Textrium'
+license=('AGPL-3.0-or-later')
+options=('!strip' '!debug')
+makedepends=('python')
+# GitHub names the folder inside a release archive after the repository, not the package.
+_srcdir="Textrium-$pkgver"
+source=("$pkgbase-$pkgver.tar.gz::$url/archive/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+_depends=(
+    'python'
+    'python-pip'
+    'python-gobject'
+    'gtk4'
+    'libadwaita>=1.5'
+    'librsvg'
+    'adwaita-icon-theme'
+    'hicolor-icon-theme'
+    'python-pymupdf'
+    'python-pillow'
+    # OCR; osd = script/orientation detection
+    'tesseract'
+    'tesseract-data-eng'
+    'tesseract-data-ara'
+    'tesseract-data-osd'
+)
+_optdepends=(
+    'tesseract-data-fra: OCR for French'
+    'tesseract-data-deu: OCR for German'
+    'tesseract-data-spa: OCR for Spanish'
+)
+
+check() {
+    cd "$srcdir/$_srcdir"
+    python -m compileall -q src
+}
+
+# Everything both packages share. $1 = variant (cpu|cuda), recorded in /opt/textrium/variant
+# so the shared setup script knows whether to install NVIDIA's libraries too.
+_package_files() {
+    local root="$srcdir/$_srcdir" app_id=io.github.AbuKaram01.Textrium
+
+    install -d "$pkgdir/opt/textrium"
+    cp -r "$root/src/main.py" "$root/src/config.py" "$root/src/settings.py" \
+          "$root/src/core" "$root/src/providers" "$root/src/ui" "$root/src/web" \
+          "$pkgdir/opt/textrium/"
+    find "$pkgdir/opt/textrium" -name '__pycache__' -type d -prune -exec rm -rf {} +
+    printf '%s\n' "$1" > "$pkgdir/opt/textrium/variant"
+
+    install -Dm755 "$root/packaging/textrium-launcher" "$pkgdir/usr/bin/textrium"
+
+    install -d "$pkgdir/usr/share/applications"
+    sed 's|^Exec=textrium-exec-placeholder|Exec=textrium|' "$root/data/$app_id.desktop" \
+        > "$pkgdir/usr/share/applications/$app_id.desktop"
+    chmod 644 "$pkgdir/usr/share/applications/$app_id.desktop"
+
+    # No icon-cache step here: pacman's own hook refreshes the cache whenever a package
+    # installs something under /usr/share/icons/hicolor.
+    install -Dm644 "$root/data/icons/hicolor/scalable/apps/$app_id.svg" \
+        "$pkgdir/usr/share/icons/hicolor/scalable/apps/$app_id.svg"
+
+    install -Dm755 "$root/packaging/textrium-setup-venv" "$pkgdir/usr/lib/textrium/setup-venv"
+    install -Dm644 "$root/packaging/arch/textrium.hook" "$pkgdir/usr/share/libalpm/hooks/textrium-python.hook"
+    install -Dm644 "$root/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+
+    # whatever umask the archive was unpacked under: dirs 755, files 644 (scripts above are 755)
+    find "$pkgdir/opt" -type d -exec chmod 755 {} +
+    find "$pkgdir/opt" -type f -exec chmod 644 {} +
+}
+
+package_textrium() {
+    depends=("${_depends[@]}")
+    optdepends=("${_optdepends[@]}")
+    conflicts=('textrium-cuda')
+    install=textrium.install
+    _package_files cpu
+}
+
+package_textrium-cuda() {
+    pkgdesc="$pkgdesc (CUDA-accelerated speech recognition)"
+    # nvidia-utils provides libcuda; cuBLAS and cuDNN come from pip, into the venv.
+    depends=("${_depends[@]}" 'nvidia-utils')
+    optdepends=("${_optdepends[@]}")
+    provides=("textrium=$pkgver")
+    conflicts=('textrium')
+    install=textrium.install
+    _package_files cuda
+}

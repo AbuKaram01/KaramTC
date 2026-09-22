@@ -1,0 +1,159 @@
+# Architecture
+
+Textrium is a GTK 4 desktop application with five tabs. Each tab is a
+standalone tool with its own purpose and workflow, and the tabs do not
+import one another. Each tab drives a GUI-free engine; the interface only
+starts jobs, shows progress and stops them.
+
+## Layers
+
+```mermaid
+flowchart TD
+    UI["ui/ — window, PDF / Image / Audio-Video tabs, dialogs"] --> CORE["core/ — book (PDF), media (speech)"]
+    UI --> WEB["web/ — Articles and Telegram"]
+    UI --> PROV["providers/ — OCR (Tesseract)"]
+    CORE --> PROV
+```
+
+`core/`, `providers/` and the engines in `web/core` and `web/telegram`
+import no GTK, so they run in tests and scripts. `config.py` and
+`settings.py` sit under every layer. `web/` is self-contained: its own
+engine, archiver and front-end (`web/gui`); `ui/` only mounts its tabs.
+
+## Layout
+
+```
+src/
+├── main.py          Entry point: Windows runtime set-up, libadwaita check
+├── config.py        Constants, application id, per-user folders
+├── settings.py      settings.json: atomic writes, read-through
+├── winsupport.py    Windows start-up: VC++ runtime, GTK runtime, logging
+├── ui/              Main window, PDF / Image / Audio-Video tabs, dialogs
+├── core/
+│   ├── book/        PDF → text and searchable PDF
+│   └── media/       Audio and video → text and subtitles
+├── providers/       OCR contract, registry, Tesseract implementation
+└── web/
+    ├── core/        Article engine
+    ├── telegram/    Channel archiver
+    └── gui/         GTK front-end of the Articles and Telegram tabs
+```
+
+| Module | Responsibility |
+|--------|----------------|
+| `core/book/extraction.py` | The hybrid PDF pipeline |
+| `core/book/classification.py` | Per page: native text or OCR |
+| `core/book/page_ocr.py` | OCR of one page; a page-level failure stays page-level |
+| `core/book/assembly.py` | Final searchable PDF |
+| `core/book/workdir.py`, `progress.py` | The `<book>_pages` folder; saved progress |
+| `core/media/engine.py` | `WhisperEngine` interface over faster-whisper |
+| `core/media/model_store.py` | Resumable, checksum-verified model downloads |
+| `core/media/journal.py` | Segment journal for resuming a transcription |
+| `core/media/segments.py` | Transcript output: text, SRT, WebVTT |
+| `providers/ocr_types.py` | `OcrOptions` / `OcrResult`: the engine-independent contract |
+| `providers/registry.py` | Finds an OCR provider by id and runs it |
+| `providers/tesseract/` | Process runner, program lookup, options, language lists |
+| `providers/tessdata_manager.py` | In-app language-data downloads |
+| `core/pdf_backend.py` | The one place PyMuPDF is imported |
+| `web/core/` | `scraper`, `fetching`, `extractor`, `storage`, `history`, `browser` |
+| `web/telegram/` | `archiver`, `auth`, `client`, `credentials`, `state`, `channels`, `batch`, `runner` |
+
+## PDF pipeline
+
+```
+Start / resume   continue an interrupted job, or start a clean one
+Stage 0          classify each page: text (native) or image (scanned / garbled)
+Stage 1          convert image pages to compressed JPEGs, one at a time
+Stage 2          text pages → PyMuPDF · image pages → OCR
+Finalize         assemble the searchable PDF, if requested
+```
+
+*Image mode* `on` treats every page as an image; `off` classifies only to
+count weak pages and then trusts native text everywhere.
+
+## Audio/Video pipeline
+
+```
+Check → Resume → Load model → Transcribe → Save
+```
+
+Each segment is appended to the journal the moment it is decoded. The
+journal is used only when resuming is requested and only if the media
+file (size and modification time), model and language still match. The
+transcript is written atomically and the journal then discarded.
+
+## Articles and Telegram
+
+```
+Articles    links → fetchers in order → extractor → Markdown storage
+                    1. plain HTTP, wrapped by robots.txt and pacing
+                    2. headless Chromium (Playwright), last resort
+
+Telegram    runner thread (asyncio) → batch → archiver
+                    one channel after another · state saved per channel
+```
+
+The scraper yields `ScrapeEvent` objects and prints nothing. Channels run
+sequentially because Telegram rate-limits an account, and a failing
+channel never stops the next. Per-channel state records how far text and
+files each got and what filter they were run with, so a later run can
+continue, or restart only the part whose settings changed.
+
+## Design decisions
+
+* **Engines are GUI-free.** Progress leaves them through callbacks and
+  events, and Stop arrives as a cancel event checked at safe points.
+* **Optional libraries stay optional.** faster-whisper, trafilatura,
+  Playwright and Telethon load only when used. The app starts without
+  them, and the affected tab explains what to install.
+* **Resume without trust.** A saved record that no longer matches its
+  input is discarded, never half-used. A resumed PDF job keeps the
+  settings it started with.
+* **Atomic writes.** Temporary file, then `os.replace`. Downloads use
+  `.part` files. A damaged JSON file is set aside.
+* **One provider contract.** The UI builds `OcrOptions` from one saved
+  OCR Settings object, so both tabs behave identically, and another OCR
+  engine needs no UI change.
+* **Threads.** Blocking work runs on worker threads and returns to the
+  GTK main thread through `run_on_main_thread`.
+* **Windows.** `winsupport` runs before GTK is imported. `ascii_paths`
+  keeps non-ASCII paths away from `tesseract.exe`.
+
+## Persistence
+
+Locations follow XDG on Linux and `%APPDATA%` / `%LOCALAPPDATA%` on
+Windows, below a folder named after the application id.
+`XDG_CONFIG_HOME` and `XDG_DATA_HOME` override both.
+
+| Item | Folder | Content |
+|------|--------|---------|
+| `settings.json` | config | Preferences |
+| `telegram.json` | config | Telegram API credentials |
+| `history.json` | data | Article and channel job history |
+| `telegram/` | data | Session and per-channel state |
+| `telegram_channels.json` | data | The channel list |
+| `transcripts/` | data | Transcription journals |
+| `tessdata/<tier>/` | data | OCR language data |
+| speech models | data, or a folder you choose | Whisper models |
+| `browsers/` | install folder, else data | Downloaded Chromium |
+
+## Packaging
+
+| Target | How |
+|--------|-----|
+| `.deb`, `.rpm` | `packaging/build.sh`. PyMuPDF, Pillow and PyGObject come from the distribution; `setup-venv` creates `/opt/textrium/venv` for the rest |
+| Arch | `packaging/arch/PKGBUILD`, built by `build-arch.sh`. Same setup script; a pacman hook refreshes the environment |
+| Windows | `packaging/build-windows.ps1` compiles an Inno Setup installer carrying GTK 4, Tesseract, the Python installer, a wheelhouse and the VC++ runtime, then runs `scripts/install-windows.ps1` |
+
+Each Linux format has a `textrium` (CPU) and a `textrium-cuda` variant. The
+CUDA variant adds NVIDIA's cuBLAS and cuDNN to the environment, and the
+launcher points `LD_LIBRARY_PATH` at them.
+
+## Testing and CI
+
+The `tests/` suite runs with pytest; GUI tests run under Xvfb on Linux.
+
+* **Every push and pull request:** `linux`, `windows-core`, `windows-gtk`,
+  `installer`, and `linux-packages`, which builds and installs the
+  packages in containers for Ubuntu, Debian and Fedora.
+* **Manual:** `windows-installer-run`, `windows-full-install`.

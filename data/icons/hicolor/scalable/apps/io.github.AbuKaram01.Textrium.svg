@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-FileCopyrightText: 2026 AbuKaram01 -->
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <rect x="0" y="0" width="128" height="128" rx="28" fill="#25306B"/>
+  <rect x="28" y="32" width="72" height="22" rx="7" fill="#FFFFFF"/>
+  <rect x="53" y="32" width="22" height="66" rx="7" fill="#FFFFFF"/>
+  <rect x="86" y="72" width="6" height="26" rx="3" fill="#FFFFFF" fill-opacity="0.55"/>
+</svg>

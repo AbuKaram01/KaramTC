@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Textrium
+Comment=Independent Tools. One Desktop App. Copy text out of images, PDFs and recordings, and save web articles and Telegram channels
+Exec=textrium-exec-placeholder
+Icon=io.github.AbuKaram01.Textrium
+Terminal=false
+Categories=Utility;GTK;
+Keywords=OCR;text;PDF;image;scan;extract;copy;transcribe;article;web;Telegram;
+StartupNotify=true

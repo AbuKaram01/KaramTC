@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: 2026 AbuKaram01
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+post_install() {
+    # Only the Audio/Video, Articles and Telegram tabs need what this downloads, and a failure here
+    # must not abort the pacman transaction (the package files are already in place); say what to do
+    # instead.
+    if ! /usr/lib/textrium/setup-venv; then
+        echo "==> WARNING: not everything Textrium downloads could be set up (the messages above say what)."
+        echo "    The rest works. Fix the cause (internet connection?) and run:"
+        echo "        sudo /usr/lib/textrium/setup-venv"
+    fi
+}
+
+# New app code was just installed: put the speech engine in order too.
+post_upgrade() {
+    post_install
+}
+
+post_remove() {
+    # The environment was made at install time, so pacman never tracked it; nothing else should
+    # be written under /opt/textrium at run time (the launcher sets PYTHONDONTWRITEBYTECODE).
+    rm -rf /opt/textrium
+}
