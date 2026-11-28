@@ -14,7 +14,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gio, Gtk
 
-from config import APP_ID, APP_NAME, VERSION
+from config import APP_ID, APP_NAME, VERSION, WEBSITE
 from providers import tesseract
 from ui.main_window import OcrWindow
 
@@ -61,7 +61,10 @@ class OcrApp(Adw.Application):
             application_icon=APP_ID,
             version=VERSION,
             developer_name="AbuKaram01",
-            comments="Copy text out of images and PDF files, powered by Tesseract OCR",
-            license_type=Gtk.License.AGPL_3_0,
             developers=["AbuKaram01"],
+            copyright="© 2026 AbuKaram01",
+            comments="Copy text out of images, PDF files and recordings, fully offline",
+            website=WEBSITE,
+            issue_url=f"{WEBSITE}/issues",
+            license_type=Gtk.License.AGPL_3_0,
         ).present(self.get_active_window())

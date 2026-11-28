@@ -26,6 +26,7 @@ from ui.media_tab import MediaTab
 from ui.ocr_settings import present_ocr_settings
 from ui.pdf_tab import PdfTab
 from ui.speech_settings import present_speech_settings
+from ui.welcome import WelcomeDialog
 
 # Tab identifiers: names of the pages in the tab stack and values stored as the "last tab" setting.
 _TAB_PDF, _TAB_IMAGE, _TAB_MEDIA = "pdf", "image", "media"
@@ -70,6 +71,7 @@ class OcrWindow(Adw.ApplicationWindow):
         super().__init__(**kwargs)
         self.set_title(APP_NAME)
         self._state_save_id = 0
+        self._welcome_dialog = None
         self.set_default_size(*self._size_that_fits_the_screen(*saved_settings.window_size()))
         self.set_size_request(*saved_settings.WINDOW_MIN_SIZE)
         if saved_settings.window_maximized():
@@ -112,6 +114,9 @@ class OcrWindow(Adw.ApplicationWindow):
         self._speech_action = Gio.SimpleAction.new("speech-settings", None)
         self._speech_action.connect("activate", self._on_open_speech_settings)
         self.add_action(self._speech_action)
+        welcome_action = Gio.SimpleAction.new("welcome", None)
+        welcome_action.connect("activate", self._on_open_welcome)
+        self.add_action(welcome_action)
         header.pack_end(self._build_main_menu())
         return header
 
@@ -123,6 +128,7 @@ class OcrWindow(Adw.ApplicationWindow):
         settings_section.append("Speech Settings", "win.speech-settings")
         menu.append_section(None, settings_section)
         about_section = Gio.Menu()
+        about_section.append("Welcome Guide", "win.welcome")
         about_section.append("About", "app.about")
         menu.append_section(None, about_section)
 
@@ -292,6 +298,18 @@ class OcrWindow(Adw.ApplicationWindow):
             self.show_toast("Speech Settings are locked while a transcription is running")
             return
         present_speech_settings(self, on_changed=self._media_tab.refresh)
+
+    def _on_open_welcome(self, *_) -> None:
+        """Open the welcome guide over the window; one that is already open stays."""
+        if self._welcome_dialog is not None:
+            return
+        dialog = WelcomeDialog()
+        dialog.connect("closed", self._on_welcome_closed)
+        self._welcome_dialog = dialog
+        dialog.present(self)
+
+    def _on_welcome_closed(self, _dialog) -> None:
+        self._welcome_dialog = None
 
     # --- Quitting ---
 

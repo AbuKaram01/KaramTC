@@ -12,6 +12,7 @@ import sys
 APP_ID   = "io.github.AbuKaram01.KaramTC"
 APP_NAME = "KaramTC"
 VERSION  = "0.1.0"
+WEBSITE  = "https://github.com/AbuKaram01/KaramTC"
 
 # --- Supported input formats ---
 SUPPORTED_MIME = ("image/jpeg", "image/png", "image/webp")
