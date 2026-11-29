@@ -2,27 +2,41 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Maintainer: AbuKaram01 <AbuKaram01@users.noreply.github.com>
 #
+# Two packages from one source: karamtc (CPU) and karamtc-cuda (GPU-accelerated speech recognition).
+#
 # Local builds: packaging/build-arch.sh makes the source tarball from your checkout (laid out
 # like GitHub's release archive) and runs makepkg here. For the AUR, tag a release on GitHub,
 # replace 'SKIP' with the tarball's sha256 (makepkg -g) and generate .SRCINFO with:
 #     makepkg --printsrcinfo > .SRCINFO
 #
-# Like the .deb/.rpm, nothing is downloaded or compiled at install time: everything KaramTC
-# needs to run (PyMuPDF, Pillow, PyGObject, GTK4, libadwaita, Tesseract) is an Arch package,
-# so there is no private virtualenv and no pacman hook. Only the optional Audio/Video tab needs
-# faster-whisper, which is not in the official repositories; the app shows the pip command.
+# Like the .deb/.rpm, the app's own dependencies (PyMuPDF, Pillow, PyGObject, GTK4, libadwaita,
+# Tesseract) are Arch packages. Only the speech engine for the Audio/Video tab (faster-whisper) is
+# not in the official repositories: on install, a private venv is created in /opt/karamtc/venv and
+# the engine is pip-installed there (the cuda package adds NVIDIA's cuBLAS and cuDNN). That needs
+# internet access; without it KaramTC still works, except for the Audio/Video tab. The venv is
+# redone automatically when Arch upgrades Python to a new minor version (see karamtc.hook), since
+# a venv can't survive that.
 #
 # Keep pkgver in sync with VERSION in src/config.py (build-arch.sh checks).
 
-pkgname=karamtc
+pkgbase=karamtc
+pkgname=('karamtc' 'karamtc-cuda')
 pkgver=0.1.0
 pkgrel=1
-pkgdesc='Karam Text Copier - copy text out of images and PDFs, fully offline'
-arch=('any')
+pkgdesc='Karam Text Copier - copy text out of images, PDFs and recordings, fully offline'
+arch=('x86_64')
 url='https://github.com/AbuKaram01/KaramTC'
 license=('AGPL-3.0-or-later')
-depends=(
+options=('!strip' '!debug')
+makedepends=('python')
+# GitHub names the folder inside a release archive after the repository, not the package.
+_srcdir="KaramTC-$pkgver"
+source=("$pkgbase-$pkgver.tar.gz::$url/archive/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+_depends=(
     'python'
+    'python-pip'
     'python-gobject'
     'gtk4'
     'libadwaita>=1.5'
@@ -37,24 +51,20 @@ depends=(
     'tesseract-data-ara'
     'tesseract-data-osd'
 )
-optdepends=(
-    'python-pip: to install faster-whisper, which the Audio/Video tab needs'
+_optdepends=(
     'tesseract-data-fra: OCR for French'
     'tesseract-data-deu: OCR for German'
     'tesseract-data-spa: OCR for Spanish'
 )
-install=karamtc.install
-# GitHub names the folder inside a release archive after the repository, not the package.
-_srcdir="KaramTC-$pkgver"
-source=("$pkgname-$pkgver.tar.gz::$url/archive/v$pkgver.tar.gz")
-sha256sums=('SKIP')
 
 check() {
     cd "$srcdir/$_srcdir"
     python -m compileall -q src
 }
 
-package() {
+# Everything both packages share. $1 = variant (cpu|cuda), recorded in /opt/karamtc/variant
+# so the shared setup script knows whether to install NVIDIA's libraries too.
+_package_files() {
     local root="$srcdir/$_srcdir" app_id=io.github.AbuKaram01.KaramTC
 
     install -d "$pkgdir/opt/karamtc"
@@ -62,17 +72,9 @@ package() {
           "$root/src/core" "$root/src/providers" "$root/src/ui" \
           "$pkgdir/opt/karamtc/"
     find "$pkgdir/opt/karamtc" -name '__pycache__' -type d -prune -exec rm -rf {} +
+    printf '%s\n' "$1" > "$pkgdir/opt/karamtc/variant"
 
-    install -d "$pkgdir/usr/bin"
-    cat > "$pkgdir/usr/bin/karamtc" << 'LAUNCHER'
-#!/bin/sh
-# Fixed path - this package always installs to /opt/karamtc.
-# PYTHONDONTWRITEBYTECODE keeps that install tree read-only at runtime
-# (no __pycache__ written under /opt, which pacman doesn't track).
-export PYTHONDONTWRITEBYTECODE=1
-exec python3 /opt/karamtc/main.py "$@"
-LAUNCHER
-    chmod 755 "$pkgdir/usr/bin/karamtc"
+    install -Dm755 "$root/packaging/karamtc-launcher" "$pkgdir/usr/bin/karamtc"
 
     install -d "$pkgdir/usr/share/applications"
     sed 's|^Exec=karamtc-exec-placeholder|Exec=karamtc|' "$root/data/$app_id.desktop" \
@@ -83,9 +85,31 @@ LAUNCHER
     # installs something under /usr/share/icons/hicolor.
     install -Dm644 "$root/data/icons/hicolor/scalable/apps/$app_id.svg" \
         "$pkgdir/usr/share/icons/hicolor/scalable/apps/$app_id.svg"
+
+    install -Dm755 "$root/packaging/karamtc-setup-venv" "$pkgdir/usr/lib/karamtc/setup-venv"
+    install -Dm644 "$root/packaging/arch/karamtc.hook" "$pkgdir/usr/share/libalpm/hooks/karamtc-python.hook"
     install -Dm644 "$root/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 
-    # whatever umask the archive was unpacked under: dirs 755, files 644 (the launcher above is 755)
+    # whatever umask the archive was unpacked under: dirs 755, files 644 (scripts above are 755)
     find "$pkgdir/opt" -type d -exec chmod 755 {} +
     find "$pkgdir/opt" -type f -exec chmod 644 {} +
+}
+
+package_karamtc() {
+    depends=("${_depends[@]}")
+    optdepends=("${_optdepends[@]}")
+    conflicts=('karamtc-cuda')
+    install=karamtc.install
+    _package_files cpu
+}
+
+package_karamtc-cuda() {
+    pkgdesc="$pkgdesc (CUDA-accelerated speech recognition)"
+    # nvidia-utils provides libcuda; cuBLAS and cuDNN come from pip, into the venv.
+    depends=("${_depends[@]}" 'nvidia-utils')
+    optdepends=("${_optdepends[@]}")
+    provides=("karamtc=$pkgver")
+    conflicts=('karamtc')
+    install=karamtc.install
+    _package_files cuda
 }

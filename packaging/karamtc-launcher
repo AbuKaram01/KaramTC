@@ -1,0 +1,25 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: 2026 AbuKaram01
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Fixed path: this package always installs to /opt/karamtc.
+#
+# The private environment (made at install time by /usr/lib/karamtc/setup-venv) holds the speech
+# engine for the Audio/Video tab. Without it the system Python still runs everything else.
+#
+# PYTHONDONTWRITEBYTECODE keeps that install tree read-only at runtime (no __pycache__ written
+# under /opt, which the package manager does not track).
+export PYTHONDONTWRITEBYTECODE=1
+PYTHON=/opt/karamtc/venv/bin/python3
+[ -x "$PYTHON" ] || PYTHON=python3
+
+# The cuda variant takes NVIDIA's cuBLAS and cuDNN from pip, into that environment, and ctranslate2
+# only finds them when LD_LIBRARY_PATH names their folders before Python starts. The cpu variant
+# has no such folders, so the loop does nothing there.
+for dir in /opt/karamtc/venv/lib/python3*/site-packages/nvidia/cublas/lib \
+           /opt/karamtc/venv/lib/python3*/site-packages/nvidia/cudnn/lib; do
+    [ -d "$dir" ] && LD_LIBRARY_PATH="$dir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+done
+export LD_LIBRARY_PATH
+
+exec "$PYTHON" /opt/karamtc/main.py "$@"

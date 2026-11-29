@@ -22,7 +22,7 @@ _PACKAGES = '"faster-whisper>=1.1,<2" "av>=11,<19"'
 # (situation, shell command) pairs, one row per way of installing the packages.
 INSTALL_COMMANDS = [
     ("From a source checkout", f".venv/bin/pip install {_PACKAGES}"),
-    ("Installed from a package", f"pip install --user --break-system-packages {_PACKAGES}"),
+    ("Installed from a package", "sudo /usr/lib/karamtc/setup-venv"),
     ("Any Python environment", f"pip install {_PACKAGES}"),
 ]
 

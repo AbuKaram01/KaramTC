@@ -21,19 +21,23 @@ from packaging_support import APP_ID, ROOT, make_executable, needs_bash, running
 
 
 FAKE_MAKEPKG = r"""#!/usr/bin/env bash
-# Does the parts of makepkg that matter here: unpack the source, then run check() and package().
+# Does the parts of makepkg that matter here: unpack the source, then run check() and each package function.
 set -euo pipefail
 echo "makepkg $*" >> "$FAKE_LOG"
 startdir="$PWD"
 srcdir="$startdir/src"
 mkdir -p "$srcdir"
 source ./PKGBUILD
-tar -xzf "$SRCDEST/$pkgname-$pkgver.tar.gz" -C "$srcdir"
+tar -xzf "$SRCDEST/$pkgbase-$pkgver.tar.gz" -C "$srcdir"
 check
-pkgdir="$startdir/pkg/$pkgname"
-mkdir -p "$pkgdir"
-package
-: > "$PKGDEST/$pkgname-$pkgver-$pkgrel-any.pkg.tar.zst"
+all_names=("${pkgname[@]}")
+for name in "${all_names[@]}"; do
+    pkgname="$name"                                             # makepkg sets it to the package being built
+    pkgdir="$startdir/pkg/$name"
+    mkdir -p "$pkgdir"
+    "package_$name"
+    : > "$PKGDEST/$name-$pkgver-$pkgrel-x86_64.pkg.tar.zst"
+done
 """
 
 
@@ -65,7 +69,7 @@ def built(tmp_path):
 
 
 @needs_bash
-def test_build_arch_makes_a_github_style_tarball_and_the_package(built):
+def test_build_arch_makes_a_github_style_tarball_and_both_packages(built):
     project, log = built
     version = config.VERSION
     work = project / "packaging" / "work" / "arch"
@@ -74,6 +78,8 @@ def test_build_arch_makes_a_github_style_tarball_and_the_package(built):
     assert all(name.startswith(f"KaramTC-{version}") for name in names)  # One top-level folder.
     assert f"KaramTC-{version}/packaging/arch/PKGBUILD" in names
     assert f"KaramTC-{version}/packaging/arch/karamtc.install" in names
+    assert f"KaramTC-{version}/packaging/karamtc-setup-venv" in names
+    assert f"KaramTC-{version}/packaging/karamtc-launcher" in names
     assert f"KaramTC-{version}/src/main.py" in names
     leftovers = {".git", "__pycache__", ".ruff_cache", ".pytest_cache"}
     assert not any(leftovers & set(Path(name).parts) for name in names)  # (.gitignore itself is fine.)
@@ -81,31 +87,39 @@ def test_build_arch_makes_a_github_style_tarball_and_the_package(built):
     assert not any(name.startswith(f"KaramTC-{version}/packaging/work") for name in names)
 
     dist = project / "packaging" / "dist"
-    assert [path.name for path in dist.iterdir()] == [f"karamtc-{version}-1-any.pkg.tar.zst"]
+    assert sorted(path.name for path in dist.iterdir()) == sorted([
+        f"karamtc-{version}-1-x86_64.pkg.tar.zst", f"karamtc-cuda-{version}-1-x86_64.pkg.tar.zst",
+    ])
     assert "--noconfirm" in log.read_text() and "--cleanbuild" in log.read_text()
 
 
 @needs_bash
-def test_the_arch_package_contains_the_app_launcher_desktop_file_icon_and_license(built):
+@pytest.mark.parametrize("name, variant", [("karamtc", "cpu"), ("karamtc-cuda", "cuda")])
+def test_each_arch_package_contains_the_app_launcher_desktop_file_icon_hook_setup_script_and_license(
+        built, name, variant):
     project, _log = built
-    pkg = project / "packaging" / "work" / "arch" / "pkg" / "karamtc"
+    pkg = project / "packaging" / "work" / "arch" / "pkg" / name
     app = pkg / "opt" / "karamtc"
 
-    for name in ("main.py", "config.py", "settings.py", "core/__init__.py", "providers/registry.py",
-                 "providers/tesseract/engine.py", "ui/app.py", "ui/main_window.py"):
-        assert (app / name).is_file(), name
+    for file in ("main.py", "config.py", "settings.py", "core/__init__.py", "providers/registry.py",
+                 "providers/tesseract/engine.py", "ui/app.py", "ui/main_window.py", "ui/media_tab/missing_engine.py"):
+        assert (app / file).is_file(), file
+    assert (app / "variant").read_text() == variant + "\n"
     assert not list(pkg.rglob("__pycache__"))
     assert not (app / "tests").exists() and not (app / ".git").exists() and not list(pkg.rglob(".ruff_cache"))
 
     launcher = pkg / "usr/bin/karamtc"
     text = launcher.read_text()
-    assert launcher.stat().st_mode & 0o111 and "exec python3 /opt/karamtc/main.py" in text
-    assert "PYTHONDONTWRITEBYTECODE=1" in text
+    assert launcher.stat().st_mode & 0o111 and 'exec "$PYTHON" /opt/karamtc/main.py' in text
+    assert "PYTHONDONTWRITEBYTECODE=1" in text and "/opt/karamtc/venv/bin/python3" in text
+    setup = pkg / "usr/lib/karamtc/setup-venv"
+    assert setup.stat().st_mode & 0o111 and setup.read_text().startswith("#!/bin/sh")
+    assert (pkg / "usr/share/libalpm/hooks/karamtc-python.hook").is_file()
 
     entry = (pkg / f"usr/share/applications/{APP_ID}.desktop").read_text()
     assert re.search(r"^Exec=karamtc$", entry, re.MULTILINE) and "placeholder" not in entry
     assert (pkg / f"usr/share/icons/hicolor/scalable/apps/{APP_ID}.svg").is_file()
-    assert (pkg / "usr/share/licenses/karamtc/LICENSE").is_file()
+    assert (pkg / f"usr/share/licenses/{name}/LICENSE").is_file()
 
 
 @needs_bash

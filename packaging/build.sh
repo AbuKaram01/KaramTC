@@ -2,27 +2,32 @@
 # SPDX-FileCopyrightText: 2026 AbuKaram01
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# Builds KaramTC packages into packaging/dist/:
-#   - karamtc_<ver>_all.deb                  (Debian/Ubuntu — needs dpkg-deb)
-#   - karamtc-<ver>-1.noarch.rpm              (Fedora/RHEL/openSUSE — needs rpmbuild)
-#   - karamtc-<ver>-1-any.pkg.tar.zst          (Arch — needs makepkg; built by
-#                                               packaging/build-arch.sh)
+# Builds, into packaging/dist/, every package format this machine has the tools for:
+#   karamtc_<ver>_amd64.deb         karamtc-cuda_<ver>_amd64.deb         (Debian/Ubuntu)
+#   karamtc-<ver>-1.x86_64.rpm      karamtc-cuda-<ver>-1.x86_64.rpm      (Fedora/RHEL family)
+#   karamtc-<ver>-1-x86_64.pkg.tar.*  karamtc-cuda-<ver>-1-x86_64.pkg.tar.*  (Arch Linux,
+#                                                          built by packaging/build-arch.sh)
 #
-# Unlike a from-source pip install, all three packages declare PyMuPDF,
-# Pillow, and PyGObject as native system-package dependencies (python3-fitz
-# / python3-pil on Debian, python3-PyMuPDF / python3-pillow on Fedora,
-# python-pymupdf / python-pillow on Arch), so installing the built package
-# needs no internet access and no venv/pip step at all.
+# The packages are small: they ship the app, and PyMuPDF, Pillow and PyGObject come from the
+# distribution's own packages. The speech engine for the Audio/Video tab (faster-whisper) is not
+# packaged by distributions, so on install the package's script (packaging/karamtc-setup-venv, installed
+# as /usr/lib/karamtc/setup-venv) creates a private venv at /opt/karamtc/venv and runs `pip install`
+# there. That needs internet access once. If it is not available the install still succeeds and
+# everything except the Audio/Video tab works; `sudo /usr/lib/karamtc/setup-venv` finishes the job later.
 #
-# Run this ON the distro you're packaging for. dpkg-deb ships with
-# dpkg-dev on any Debian/Ubuntu-family system; rpmbuild ships with the
-# rpm-build package on Fedora/RHEL (and works on openSUSE too); makepkg is
-# Arch-specific tooling (ships with base-devel) and isn't realistically
-# installable elsewhere. Whichever of the three tools are present, this
-# script builds just those — so it's safe to run as-is on any of them.
+# The cuda variant also installs NVIDIA's cuBLAS and cuDNN (pip wheels) into that venv, which
+# faster-whisper needs to run on an NVIDIA GPU, and needs an NVIDIA driver. The launcher
+# (packaging/karamtc-launcher) points LD_LIBRARY_PATH at those libraries. The cpu and cuda packages
+# conflict with each other, like KaramVT's.
 #
+# Tools needed on the machine that RUNS this script (not on the machine
+# installing the packages) — at least one set:
+#   .deb  → dpkg-deb  (Debian/Ubuntu: dpkg-dev)
+#   .rpm  → rpmbuild  (the `rpm` package; `rpm-build` on Fedora)
+#   Arch  → makepkg   (Arch Linux; must NOT be run as root — makepkg refuses)
+# Formats whose tool is missing are skipped, with a note at the end.
 # Extra makepkg options can be passed with MAKEPKG_FLAGS (e.g. MAKEPKG_FLAGS=-s to
-# install missing dependencies with pacman first). The Arch package is built by
+# install missing dependencies with pacman first). The Arch packages are built by
 # packaging/build-arch.sh, which you can also run on its own.
 
 set -euo pipefail
@@ -40,70 +45,100 @@ info() { printf '\033[1;34m==>\033[0m %s\n' "$1"; }
 ok()   { printf '\033[1;32m\xE2\x9C\x93\033[0m %s\n' "$1"; }
 warn() { printf '\033[1;33m! %s\033[0m\n' "$1"; }
 
-HAVE_DEB=0;  command -v dpkg-deb >/dev/null 2>&1 && HAVE_DEB=1
-HAVE_RPM=0;  command -v rpmbuild >/dev/null 2>&1 && HAVE_RPM=1
-HAVE_ARCH=0; command -v makepkg  >/dev/null 2>&1 && HAVE_ARCH=1
-
-if [ "$HAVE_DEB" -eq 0 ] && [ "$HAVE_RPM" -eq 0 ] && [ "$HAVE_ARCH" -eq 0 ]; then
-    echo "None of dpkg-deb, rpmbuild, or makepkg found." >&2
-    echo "Install dpkg-dev to build the .deb (any Debian/Ubuntu system)," >&2
-    echo "rpm-build to build the .rpm (Fedora/RHEL/openSUSE)," >&2
-    echo "or run this script on Arch, where makepkg ships with base-devel." >&2
+HAVE_DEB=0; HAVE_RPM=0; HAVE_ARCH=0
+command -v dpkg-deb >/dev/null 2>&1 && HAVE_DEB=1
+command -v rpmbuild >/dev/null 2>&1 && HAVE_RPM=1
+if command -v makepkg >/dev/null 2>&1; then
+    if [ "$(id -u)" -eq 0 ]; then
+        warn "makepkg is installed but refuses to run as root — run build.sh as a normal user to build the Arch packages."
+    else
+        HAVE_ARCH=1
+    fi
+fi
+if [ $((HAVE_DEB + HAVE_RPM + HAVE_ARCH)) -eq 0 ]; then
+    echo "No packaging tool found. Install at least one of: dpkg-deb (dpkg-dev), rpmbuild (rpm / rpm-build)," >&2
+    echo "or run on Arch Linux as a normal user with makepkg available." >&2
     exit 1
 fi
 
-# Clean only what this script produces, so a package built by build-arch.sh survives.
-rm -rf "$WORK_DIR/deb-root" "$WORK_DIR/rpm-root" "$WORK_DIR/rpmbuild" "$WORK_DIR/rpmdb" \
-       "$WORK_DIR/karamtc.spec" "$WORK_DIR/rpmbuild.log"
+# Clean only what this script produces, so packages built by build-arch.sh survive.
+rm -rf "$WORK_DIR/cpu" "$WORK_DIR/cuda"
 mkdir -p "$WORK_DIR" "$OUT_DIR"
-rm -f "$OUT_DIR"/karamtc_*_all.deb "$OUT_DIR"/karamtc_*_amd64.deb "$OUT_DIR"/karamtc-*.noarch.rpm
+rm -f "$OUT_DIR"/karamtc*_amd64.deb "$OUT_DIR"/karamtc*.x86_64.rpm
 
-# ==== .deb ===================================================================
-if [ "$HAVE_DEB" -eq 1 ]; then
-    info "Building karamtc_${VERSION}_all.deb..."
-    deb_root="$WORK_DIR/deb-root"
-    payload="$deb_root/opt/karamtc"
-    mkdir -p "$payload" "$deb_root/usr/bin" "$deb_root/usr/share/applications" \
-             "$deb_root/usr/share/icons/hicolor/scalable/apps" "$deb_root/DEBIAN"
-
+# ── Shared payload: identical for every variant/format ──────────────────────
+# $1 = payload folder, $2 = variant (cpu|cuda), recorded in /opt/karamtc/variant so the setup script
+# knows whether to install NVIDIA's libraries too.
+build_payload() {
+    local payload="$1" variant="$2"
+    mkdir -p "$payload/opt/karamtc"
     cp -r "$PROJECT_ROOT/src/main.py" "$PROJECT_ROOT/src/config.py" "$PROJECT_ROOT/src/settings.py" \
           "$PROJECT_ROOT/src/core" "$PROJECT_ROOT/src/providers" "$PROJECT_ROOT/src/ui" \
-          "$payload/"
-    find "$payload" -name "__pycache__" -type d -exec rm -rf {} + 2>/dev/null || true
+          "$payload/opt/karamtc/"
+    find "$payload/opt/karamtc" -name "__pycache__" -type d -exec rm -rf {} + 2>/dev/null || true
+    printf '%s\n' "$variant" > "$payload/opt/karamtc/variant"
 
-    cp "$PROJECT_ROOT/data/icons/hicolor/scalable/apps/${APP_ID}.svg" \
-        "$deb_root/usr/share/icons/hicolor/scalable/apps/${APP_ID}.svg"
+    mkdir -p "$payload/usr/bin" "$payload/usr/lib/karamtc"
+    cp "$PROJECT_ROOT/packaging/karamtc-launcher" "$payload/usr/bin/karamtc"
+    cp "$PROJECT_ROOT/packaging/karamtc-setup-venv" "$payload/usr/lib/karamtc/setup-venv"
+    chmod 755 "$payload/usr/bin/karamtc" "$payload/usr/lib/karamtc/setup-venv"
 
-    cat > "$deb_root/usr/bin/karamtc" << 'LAUNCHER'
-#!/bin/sh
-# Fixed path — this package always installs to /opt/karamtc.
-# PYTHONDONTWRITEBYTECODE keeps that install-tree read-only at runtime
-# (no __pycache__ written under /opt, which apt/dpkg doesn't track and
-# would otherwise be left behind — or fail outright — on removal).
-export PYTHONDONTWRITEBYTECODE=1
-exec python3 /opt/karamtc/main.py "$@"
-LAUNCHER
-    chmod 755 "$deb_root/usr/bin/karamtc"
-
+    mkdir -p "$payload/usr/share/applications"
     sed "s|^Exec=karamtc-exec-placeholder|Exec=karamtc|" \
         "$PROJECT_ROOT/data/${APP_ID}.desktop" \
-        > "$deb_root/usr/share/applications/${APP_ID}.desktop"
+        > "$payload/usr/share/applications/${APP_ID}.desktop"
+
+    mkdir -p "$payload/usr/share/icons/hicolor/scalable/apps"
+    cp "$PROJECT_ROOT/data/icons/hicolor/scalable/apps/${APP_ID}.svg" \
+        "$payload/usr/share/icons/hicolor/scalable/apps/${APP_ID}.svg"
+}
+
+for variant in cpu cuda; do
+    case "$variant" in
+        cpu)
+            pkg_name="karamtc"
+            conflicts_pkg="karamtc-cuda"
+            summary_suffix=""
+            description_extra=""
+            ;;
+        cuda)
+            pkg_name="karamtc-cuda"
+            conflicts_pkg="karamtc"
+            summary_suffix=" (CUDA-accelerated speech recognition)"
+            description_extra=" The CUDA variant also installs NVIDIA's cuBLAS and cuDNN (a large download)
+ and needs an NVIDIA driver."
+            ;;
+    esac
+
+    info "Building payload for $pkg_name..."
+    variant_dir="$WORK_DIR/$variant"
+    payload="$variant_dir/payload"
+    build_payload "$payload" "$variant"
+
+    # ==== .deb ==============================================================
+    if [ "$HAVE_DEB" -eq 1 ]; then
+    info "Building ${pkg_name}_${VERSION}_amd64.deb..."
+    deb_root="$variant_dir/deb-root"
+    rm -rf "$deb_root"
+    cp -r "$payload" "$deb_root"
+    mkdir -p "$deb_root/DEBIAN"
 
     cat > "$deb_root/DEBIAN/control" << CONTROL
-Package: karamtc
+Package: $pkg_name
 Version: $VERSION
 Section: utils
 Priority: optional
-Architecture: all
-Depends: python3 (>= 3.10), python3-gi, python3-gi-cairo, gir1.2-gtk-4.0, gir1.2-adw-1 (>= 1.5), python3-fitz, python3-pil, tesseract-ocr, tesseract-ocr-ara, tesseract-ocr-eng
+Architecture: amd64
+Depends: python3 (>= 3.10), python3-venv, python3-pip, python3-gi, python3-gi-cairo, gir1.2-gtk-4.0, gir1.2-adw-1 (>= 1.5), python3-fitz, python3-pil, tesseract-ocr, tesseract-ocr-ara, tesseract-ocr-eng
 Recommends: hicolor-icon-theme
-Suggests: python3-pip
+Conflicts: $conflicts_pkg
 Maintainer: $MAINTAINER
-Description: Copy text out of images and PDFs (Karam Text Copier)
+Description: Copy text out of images, PDFs and recordings (Karam Text Copier)${summary_suffix}
  A GTK4 + libadwaita desktop app for extracting text from images (JPEG,
- PNG, WebP) and PDFs, with hybrid direct-text/OCR extraction and
- resumable, cancellable extraction for large scanned books. Fully
- offline — no dependencies are downloaded or compiled at install time.
+ PNG, WebP) and PDFs, with hybrid direct-text/OCR extraction, and for
+ transcribing audio and video. Fully offline once installed: on install it
+ downloads the speech engine for the Audio/Video tab into a private Python
+ environment (needs internet access then; everything else works without it).${description_extra}
 CONTROL
 
     cat > "$deb_root/DEBIAN/postinst" << 'POSTINST'
@@ -114,16 +149,24 @@ set -e
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then
     gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor >/dev/null 2>&1 || true
 fi
+case "$1" in
+    configure)
+        # Only the Audio/Video tab needs what this downloads, so a failure here (no internet,
+        # say) must not make the install itself fail.
+        if ! /usr/lib/karamtc/setup-venv; then
+            echo "KaramTC: the speech engine for the Audio/Video tab could not be set up."
+            echo "Everything else works. Fix the cause (internet connection?) and run:"
+            echo "    sudo /usr/lib/karamtc/setup-venv"
+        fi
+        ;;
+esac
 exit 0
 POSTINST
-    chmod 755 "$deb_root/DEBIAN/postinst"
-
     cat > "$deb_root/DEBIAN/postrm" << 'POSTRM'
 #!/bin/sh
 set -e
-# Safety net for anything written under /opt/karamtc at runtime that
-# dpkg never tracked (shouldn't happen with PYTHONDONTWRITEBYTECODE set,
-# but this guarantees a clean removal either way).
+# The private environment is made at install time, so dpkg never tracked it (and anything
+# written under /opt/karamtc at run time would be untracked too): remove the whole folder.
 if [ "$1" = "purge" ] || [ "$1" = "remove" ]; then
     rm -rf /opt/karamtc
 fi
@@ -132,58 +175,31 @@ if command -v gtk-update-icon-cache >/dev/null 2>&1; then
 fi
 exit 0
 POSTRM
-    chmod 755 "$deb_root/DEBIAN/postrm"
+    chmod 755 "$deb_root/DEBIAN/postinst" "$deb_root/DEBIAN/postrm"
 
-    dpkg-deb --build --root-owner-group "$deb_root" "$OUT_DIR/karamtc_${VERSION}_all.deb" >/dev/null
-    ok "karamtc_${VERSION}_all.deb"
-else
-    warn "dpkg-deb not found — skipping .deb (install dpkg-dev to build it)."
-fi
+    dpkg-deb --build --root-owner-group "$deb_root" "$OUT_DIR/${pkg_name}_${VERSION}_amd64.deb" >/dev/null
+    ok "${pkg_name}_${VERSION}_amd64.deb"
+    fi
 
-# ==== .rpm ===================================================================
-if [ "$HAVE_RPM" -eq 1 ]; then
-    info "Building karamtc-${VERSION}-1.noarch.rpm..."
-    rpm_root="$WORK_DIR/rpm-root"
-    payload="$rpm_root/opt/karamtc"
-    mkdir -p "$payload" "$rpm_root/usr/bin" "$rpm_root/usr/share/applications" \
-             "$rpm_root/usr/share/icons/hicolor/scalable/apps"
-
-    cp -r "$PROJECT_ROOT/src/main.py" "$PROJECT_ROOT/src/config.py" "$PROJECT_ROOT/src/settings.py" \
-          "$PROJECT_ROOT/src/core" "$PROJECT_ROOT/src/providers" "$PROJECT_ROOT/src/ui" \
-          "$payload/"
-    find "$payload" -name "__pycache__" -type d -exec rm -rf {} + 2>/dev/null || true
-
-    cp "$PROJECT_ROOT/data/icons/hicolor/scalable/apps/${APP_ID}.svg" \
-        "$rpm_root/usr/share/icons/hicolor/scalable/apps/${APP_ID}.svg"
-
-    cat > "$rpm_root/usr/bin/karamtc" << 'LAUNCHER'
-#!/bin/sh
-# Fixed path — this package always installs to /opt/karamtc.
-# PYTHONDONTWRITEBYTECODE keeps that install-tree read-only at runtime
-# (no __pycache__ written under /opt, which rpm/dnf doesn't track and
-# would otherwise be left behind — or fail outright — on removal).
-export PYTHONDONTWRITEBYTECODE=1
-exec python3 /opt/karamtc/main.py "$@"
-LAUNCHER
-    chmod 755 "$rpm_root/usr/bin/karamtc"
-
-    sed "s|^Exec=karamtc-exec-placeholder|Exec=karamtc|" \
-        "$PROJECT_ROOT/data/${APP_ID}.desktop" \
-        > "$rpm_root/usr/share/applications/${APP_ID}.desktop"
+    # ==== .rpm ==============================================================
+    if [ "$HAVE_RPM" -eq 1 ]; then
+    info "Building ${pkg_name}-${VERSION}-1.x86_64.rpm..."
+    rpm_topdir="$variant_dir/rpmbuild"
+    mkdir -p "$rpm_topdir"/{BUILD,RPMS,SOURCES,SPECS,SRPMS,BUILDROOT} "$variant_dir/rpmdb"
 
     # Package names verified against Fedora's actual repos rather than
     # assumed — python3-PyMuPDF, python3-gobject, gtk4, and libadwaita are
     # all real, current Fedora package names (unlike Debian's python3-fitz,
     # Fedora's PyMuPDF package keeps the project's own capitalization).
-    mkdir -p "$WORK_DIR/rpmbuild"/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
-    cat > "$WORK_DIR/karamtc.spec" << SPEC
-Name:           karamtc
+    spec_file="$rpm_topdir/SPECS/${pkg_name}.spec"
+    cat > "$spec_file" << SPEC
+Name:           $pkg_name
 Version:        $VERSION
-Release:        1%{?dist}
-Summary:        Copy text out of images and PDFs (Karam Text Copier)
+Release:        1
+Summary:        Copy text out of images, PDFs and recordings (Karam Text Copier)${summary_suffix}
 License:        AGPL-3.0-or-later
 URL:            https://github.com/AbuKaram01/KaramTC
-BuildArch:      noarch
+BuildArch:      x86_64
 # Every real runtime dependency is already declared by hand below, so
 # rpmbuild's automatic dependency scanner (which would otherwise inspect each
 # payload file, including the shebang of /usr/bin/karamtc) is switched off.
@@ -192,6 +208,7 @@ BuildArch:      noarch
 AutoReqProv:    no
 
 Requires:       python3 >= 3.10
+Requires:       python3-pip
 Requires:       python3-gobject
 Requires:       gtk4
 Requires:       libadwaita >= 1.5
@@ -202,27 +219,36 @@ Requires:       tesseract-langpack-ara
 Requires:       tesseract-langpack-eng
 Requires:       tesseract-osd
 Recommends:     hicolor-icon-theme
-Suggests:       python3-pip
+Conflicts:      $conflicts_pkg
 
 %description
 A GTK4 + libadwaita desktop app for extracting text from images (JPEG,
-PNG, WebP) and PDFs, with hybrid direct-text/OCR extraction and
-resumable, cancellable extraction for large scanned books. Fully
-offline — no dependencies are downloaded or compiled at install time.
+PNG, WebP) and PDFs, with hybrid direct-text/OCR extraction, and for
+transcribing audio and video. Fully offline once installed: on install it
+downloads the speech engine for the Audio/Video tab into a private Python
+environment (needs internet access then; everything else works without it).${description_extra}
 
 %install
 rm -rf %{buildroot}
 mkdir -p %{buildroot}
-cp -a ${rpm_root}/. %{buildroot}/
+cp -a $payload/. %{buildroot}/
 
 %files
 /opt/karamtc
 /usr/bin/karamtc
+/usr/lib/karamtc
 /usr/share/applications/${APP_ID}.desktop
 /usr/share/icons/hicolor/scalable/apps/${APP_ID}.svg
 
 %post
 gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor >/dev/null 2>&1 || :
+# Only the Audio/Video tab needs what this downloads, so a failure here (no internet, say)
+# must not make the install itself fail.
+if ! /usr/lib/karamtc/setup-venv; then
+    echo "KaramTC: the speech engine for the Audio/Video tab could not be set up."
+    echo "Everything else works. Fix the cause (internet connection?) and run:"
+    echo "    sudo /usr/lib/karamtc/setup-venv"
+fi
 
 %postun
 # \$1 is the count of this package's installs remaining after the
@@ -244,39 +270,36 @@ SPEC
     #                     directory inside the work dir instead of /var/lib/rpm.
     # Output goes to a log and is only shown if the build fails: rpmbuild traces
     # every build-script command ("+ cd ...") to stderr, which is just noise.
-    rpm_log="$WORK_DIR/rpmbuild.log"
-    mkdir -p "$WORK_DIR/rpmdb"
+    rpm_log="$variant_dir/rpmbuild.log"
     if rpmbuild --nodeps \
-                --define "_dbpath $WORK_DIR/rpmdb" \
-                --define "_topdir $WORK_DIR/rpmbuild" \
-                -bb "$WORK_DIR/karamtc.spec" >"$rpm_log" 2>&1; then
-        find "$WORK_DIR/rpmbuild/RPMS" -name "*.rpm" -exec mv {} "$OUT_DIR/" \;
-        ok "karamtc-${VERSION}-1.noarch.rpm"
+                --define "_dbpath $variant_dir/rpmdb" \
+                --define "_topdir $rpm_topdir" \
+                -bb "$spec_file" >"$rpm_log" 2>&1; then
+        find "$rpm_topdir/RPMS" -name "*.rpm" -exec mv {} "$OUT_DIR/" \;
+        ok "${pkg_name}-${VERSION}-1.x86_64.rpm"
     else
         cat "$rpm_log" >&2
-        warn "rpmbuild failed — its output is shown above. The .deb above (if built) is unaffected."
+        warn "rpmbuild failed — its output is shown above. The .deb (if built) is unaffected."
     fi
-else
-    warn "rpmbuild not found — skipping .rpm (install rpm-build: 'sudo dnf install rpm-build' on Fedora/RHEL, 'sudo zypper install rpm-build' on openSUSE)."
-fi
+    fi
+done
+
+[ "$HAVE_DEB" -eq 1 ] || warn "dpkg-deb not found — skipped the .deb packages (install dpkg-dev to build them)."
+[ "$HAVE_RPM" -eq 1 ] || warn "rpmbuild not found — skipped the .rpm packages (install rpm-build: 'sudo dnf install rpm-build' on Fedora/RHEL, 'sudo zypper install rpm-build' on openSUSE)."
 
 # ==== Arch (.pkg.tar.zst) ====================================================
 # build-arch.sh makes the source tarball from this checkout and runs makepkg on
-# packaging/arch/PKGBUILD, leaving the result in packaging/dist.
+# packaging/arch/PKGBUILD, leaving both packages in packaging/dist.
 if [ "$HAVE_ARCH" -eq 1 ]; then
-    if [ "$EUID" -eq 0 ]; then
-        warn "makepkg refuses to run as root — skipping the Arch package. Re-run this script as a normal user to build it."
+    info "Building the Arch packages (packaging/build-arch.sh)..."
+    # shellcheck disable=SC2086  # MAKEPKG_FLAGS is meant to word-split
+    if "$PROJECT_ROOT/packaging/build-arch.sh" --noconfirm ${MAKEPKG_FLAGS:-}; then
+        ok "Arch packages built."
     else
-        info "Building the Arch package (packaging/build-arch.sh)..."
-        # shellcheck disable=SC2086  # MAKEPKG_FLAGS is meant to word-split
-        if "$PROJECT_ROOT/packaging/build-arch.sh" --noconfirm ${MAKEPKG_FLAGS:-}; then
-            ok "Arch package built."
-        else
-            warn "build-arch.sh failed (see its output above) — the other packages are unaffected."
-        fi
+        warn "build-arch.sh failed (see its output above) — the other packages are unaffected."
     fi
 else
-    warn "makepkg not found — skipping the Arch package. It's Arch-specific tooling (ships with base-devel); build it on an Arch machine, either by running this script there or with ./packaging/build-arch.sh."
+    warn "makepkg not usable here — skipped the Arch packages. It's Arch-specific tooling (ships with base-devel); build them on an Arch machine, either by running this script there or with ./packaging/build-arch.sh."
 fi
 
 echo

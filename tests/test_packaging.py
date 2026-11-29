@@ -30,6 +30,8 @@ SCRIPTS = [
     ROOT / "packaging" / "build-arch.sh",
     ROOT / "scripts" / "install-debian.sh",
     ROOT / "scripts" / "install-arch.sh",
+    ROOT / "packaging" / "karamtc-setup-venv",
+    ROOT / "packaging" / "karamtc-launcher",
 ]
 
 def running_as_root() -> bool:
@@ -73,11 +75,13 @@ def test_the_pkgbuild_version_matches_the_app_version():
     assert pkgbuild_value("pkgver") == config.VERSION
 
 
-def test_the_pkgbuild_builds_one_architecture_independent_package():
+def test_the_pkgbuild_builds_a_cpu_and_a_cuda_package_that_conflict():
     text = (ARCH / "PKGBUILD").read_text(encoding="utf-8")
-    assert "pkgname=karamtc\n" in text
-    assert "arch=('any')" in text                              # Pure Python: nothing is compiled.
-    assert "install=karamtc.install" in text
+    assert "pkgname=('karamtc' 'karamtc-cuda')" in text
+    assert "arch=('x86_64')" in text  # The speech engine's wheels are built for one architecture.
+    assert "conflicts=('karamtc-cuda')" in text and "conflicts=('karamtc')" in text
+    assert "depends=(\"${_depends[@]}\" 'nvidia-utils')" in text
+    assert text.count("install=karamtc.install") == 2
 
 
 def test_the_pkgbuild_builds_from_a_release_style_tarball_so_it_can_go_to_the_aur():
@@ -102,19 +106,28 @@ def test_the_pkgbuild_requires_the_libadwaita_version_the_app_checks_for_at_star
     assert f"'libadwaita>={major}.{minor}'" in (ARCH / "PKGBUILD").read_text(encoding="utf-8")
 
 
-def test_the_install_script_defines_the_pacman_hooks_it_uses():
+def test_the_install_script_never_aborts_the_transaction_and_points_at_the_setup_script():
     content = (ARCH / "karamtc.install").read_text(encoding="utf-8")
-    assert "post_install()" in content and "post_remove()" in content
+    assert "post_install()" in content and "post_upgrade()" in content and "post_remove()" in content
+    assert "if ! /usr/lib/karamtc/setup-venv" in content
     assert "rm -rf /opt/karamtc" in content
 
 
+def test_the_hook_rebuilds_the_environment_after_a_python_upgrade():
+    hook = (ARCH / "karamtc.hook").read_text(encoding="utf-8")
+    assert "Target = python" in hook and "Exec = /usr/lib/karamtc/setup-venv --if-python-changed" in hook
+
+
 @needs_bash
-def test_the_install_script_points_at_the_pip_command_for_the_audio_video_tab():
+def test_a_failed_setup_only_warns_and_says_how_to_run_it_again(tmp_path):
+    failing = make_executable(tmp_path / "setup-venv", "#!/bin/sh\nexit 1\n")
+    script = (ARCH / "karamtc.install").read_text(encoding="utf-8").replace("/usr/lib/karamtc/setup-venv", str(failing))
+    (tmp_path / "karamtc.install").write_text(script, encoding="utf-8")
     result = subprocess.run(
-        ["bash", "-c", f'source "{ARCH / "karamtc.install"}"; post_install'],
-        capture_output=True, text=True, check=True,
+        ["bash", "-c", f'source "{tmp_path / "karamtc.install"}"; post_install'],
+        capture_output=True, text=True, check=True,  # post_install must succeed even when the setup fails
     )
-    assert "faster-whisper" in result.stdout
+    assert "Audio/Video" in result.stdout and str(failing) in result.stdout
 
 
 @needs_bash
@@ -125,12 +138,12 @@ def test_every_shell_script_parses(script):
 
 
 @needs_bash
-def test_the_pkgbuild_parses_and_defines_the_check_and_package_functions():
+def test_the_pkgbuild_parses_and_defines_both_package_functions():
     result = subprocess.run(
-        ["bash", "-c", f'source "{ARCH / "PKGBUILD"}"; declare -F check package'],
+        ["bash", "-c", f'source "{ARCH / "PKGBUILD"}"; declare -F package_karamtc package_karamtc-cuda check'],
         capture_output=True, text=True, check=True,
     )
-    assert sorted(result.stdout.split()) == ["check", "package"]
+    assert result.stdout.split() == ["package_karamtc", "package_karamtc-cuda", "check"]
 
 
 def test_the_desktop_entry_has_the_placeholder_the_installers_fill_in_and_the_app_icon():
@@ -150,12 +163,15 @@ def test_the_build_scripts_read_the_version_from_the_app_and_do_not_delete_each_
         assert 'rm -rf "$OUT_DIR"' not in text and 'rm -rf "$WORK_DIR" "$OUT_DIR"' not in text, script
 
 
-def test_the_deb_is_architecture_independent_like_the_rpm_and_the_arch_package():
-    """The app is pure Python, so the .deb must say `all` (not amd64) and install on ARM machines too."""
+def test_the_deb_and_rpm_are_x86_64_packages_built_in_a_cpu_and_a_cuda_variant():
+    """The speech engine's wheels are built per architecture, so no package is `all`/`noarch` any more."""
     text = (ROOT / "packaging" / "build.sh").read_text(encoding="utf-8")
-    assert "Architecture: all" in text and "karamtc_${VERSION}_all.deb" in text
-    assert "Architecture: amd64" not in text
-    assert "arch=('any')" in (ARCH / "PKGBUILD").read_text(encoding="utf-8")
+    assert "for variant in cpu cuda" in text
+    assert "Architecture: amd64" in text and "Architecture: all" not in text
+    assert "${pkg_name}_${VERSION}_amd64.deb" in text and "${pkg_name}-${VERSION}-1.x86_64.rpm" in text
+    assert "BuildArch:      x86_64" in text and "noarch" not in text
+    assert "Conflicts: $conflicts_pkg" in text and "Conflicts:      $conflicts_pkg" in text
+    assert "arch=('x86_64')" in (ARCH / "PKGBUILD").read_text(encoding="utf-8")
 
 
 def test_build_sh_leaves_the_arch_package_to_build_arch_sh():
@@ -282,19 +298,23 @@ def test_the_installer_refuses_a_system_without_pacman(tmp_path):
 # -- packaging/build-arch.sh, with makepkg stood in for ----------------------------------------------------
 
 FAKE_MAKEPKG = r"""#!/usr/bin/env bash
-# Does the parts of makepkg that matter here: unpack the source, then run check() and package().
+# Does the parts of makepkg that matter here: unpack the source, then run check() and each package function.
 set -euo pipefail
 echo "makepkg $*" >> "$FAKE_LOG"
 startdir="$PWD"
 srcdir="$startdir/src"
 mkdir -p "$srcdir"
 source ./PKGBUILD
-tar -xzf "$SRCDEST/$pkgname-$pkgver.tar.gz" -C "$srcdir"
+tar -xzf "$SRCDEST/$pkgbase-$pkgver.tar.gz" -C "$srcdir"
 check
-pkgdir="$startdir/pkg/$pkgname"
-mkdir -p "$pkgdir"
-package
-: > "$PKGDEST/$pkgname-$pkgver-$pkgrel-any.pkg.tar.zst"
+all_names=("${pkgname[@]}")
+for name in "${all_names[@]}"; do
+    pkgname="$name"                                             # makepkg sets it to the package being built
+    pkgdir="$startdir/pkg/$name"
+    mkdir -p "$pkgdir"
+    "package_$name"
+    : > "$PKGDEST/$name-$pkgver-$pkgrel-x86_64.pkg.tar.zst"
+done
 """
 
 
@@ -326,47 +346,57 @@ def built(tmp_path):
 
 
 @needs_bash
-def test_build_arch_makes_a_github_style_tarball_and_the_package(built):
+def test_build_arch_makes_a_github_style_tarball_and_both_packages(built):
     project, log = built
     version = config.VERSION
     work = project / "packaging" / "work" / "arch"
 
     names = tarfile.open(work / f"karamtc-{version}.tar.gz").getnames()
-    assert all(name.startswith(f"KaramTC-{version}") for name in names)         # One top-level folder.
+    assert all(name.startswith(f"KaramTC-{version}") for name in names)  # One top-level folder.
     assert f"KaramTC-{version}/packaging/arch/PKGBUILD" in names
     assert f"KaramTC-{version}/packaging/arch/karamtc.install" in names
+    assert f"KaramTC-{version}/packaging/karamtc-setup-venv" in names
+    assert f"KaramTC-{version}/packaging/karamtc-launcher" in names
     assert f"KaramTC-{version}/src/main.py" in names
     leftovers = {".git", "__pycache__", ".ruff_cache", ".pytest_cache"}
-    assert not any(leftovers & set(Path(name).parts) for name in names)          # (.gitignore itself is fine.)
+    assert not any(leftovers & set(Path(name).parts) for name in names)  # (.gitignore itself is fine.)
     assert f"KaramTC-{version}/.gitignore" in names
     assert not any(name.startswith(f"KaramTC-{version}/packaging/work") for name in names)
 
     dist = project / "packaging" / "dist"
-    assert [path.name for path in dist.iterdir()] == [f"karamtc-{version}-1-any.pkg.tar.zst"]
+    assert sorted(path.name for path in dist.iterdir()) == sorted([
+        f"karamtc-{version}-1-x86_64.pkg.tar.zst", f"karamtc-cuda-{version}-1-x86_64.pkg.tar.zst",
+    ])
     assert "--noconfirm" in log.read_text() and "--cleanbuild" in log.read_text()
 
 
 @needs_bash
-def test_the_arch_package_contains_the_app_launcher_desktop_file_icon_and_license(built):
+@pytest.mark.parametrize("name, variant", [("karamtc", "cpu"), ("karamtc-cuda", "cuda")])
+def test_each_arch_package_contains_the_app_launcher_desktop_file_icon_hook_setup_script_and_license(
+        built, name, variant):
     project, _log = built
-    pkg = project / "packaging" / "work" / "arch" / "pkg" / "karamtc"
+    pkg = project / "packaging" / "work" / "arch" / "pkg" / name
     app = pkg / "opt" / "karamtc"
 
-    for name in ("main.py", "config.py", "settings.py", "core/__init__.py", "providers/registry.py",
-                 "providers/tesseract/engine.py", "ui/app.py", "ui/main_window.py"):
-        assert (app / name).is_file(), name
+    for file in ("main.py", "config.py", "settings.py", "core/__init__.py", "providers/registry.py",
+                 "providers/tesseract/engine.py", "ui/app.py", "ui/main_window.py", "ui/media_tab/missing_engine.py"):
+        assert (app / file).is_file(), file
+    assert (app / "variant").read_text() == variant + "\n"
     assert not list(pkg.rglob("__pycache__"))
     assert not (app / "tests").exists() and not (app / ".git").exists() and not list(pkg.rglob(".ruff_cache"))
 
     launcher = pkg / "usr/bin/karamtc"
     text = launcher.read_text()
-    assert launcher.stat().st_mode & 0o111 and "exec python3 /opt/karamtc/main.py" in text
-    assert "PYTHONDONTWRITEBYTECODE=1" in text
+    assert launcher.stat().st_mode & 0o111 and 'exec "$PYTHON" /opt/karamtc/main.py' in text
+    assert "PYTHONDONTWRITEBYTECODE=1" in text and "/opt/karamtc/venv/bin/python3" in text
+    setup = pkg / "usr/lib/karamtc/setup-venv"
+    assert setup.stat().st_mode & 0o111 and setup.read_text().startswith("#!/bin/sh")
+    assert (pkg / "usr/share/libalpm/hooks/karamtc-python.hook").is_file()
 
     entry = (pkg / f"usr/share/applications/{APP_ID}.desktop").read_text()
     assert re.search(r"^Exec=karamtc$", entry, re.MULTILINE) and "placeholder" not in entry
     assert (pkg / f"usr/share/icons/hicolor/scalable/apps/{APP_ID}.svg").is_file()
-    assert (pkg / "usr/share/licenses/karamtc/LICENSE").is_file()
+    assert (pkg / f"usr/share/licenses/{name}/LICENSE").is_file()
 
 
 @needs_bash

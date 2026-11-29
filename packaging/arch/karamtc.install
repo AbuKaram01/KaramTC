@@ -2,12 +2,22 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
 post_install() {
-    echo "==> The Audio/Video tab needs faster-whisper, which is not in the Arch repositories."
-    echo "    Open that tab: it shows the exact pip command (install python-pip first)."
+    # Only the Audio/Video tab needs what this downloads, and a failure here must not abort the
+    # pacman transaction (the package files are already in place); say what to do instead.
+    if ! /usr/lib/karamtc/setup-venv; then
+        echo "==> WARNING: the speech engine for KaramTC's Audio/Video tab could not be set up."
+        echo "    Everything else works. Fix the cause (internet connection?) and run:"
+        echo "        sudo /usr/lib/karamtc/setup-venv"
+    fi
+}
+
+# New app code was just installed: put the speech engine in order too.
+post_upgrade() {
+    post_install
 }
 
 post_remove() {
-    # Nothing should be written under /opt/karamtc at run time (the launcher sets
-    # PYTHONDONTWRITEBYTECODE), but pacman only removes the files it installed.
+    # The environment was made at install time, so pacman never tracked it; nothing else should
+    # be written under /opt/karamtc at run time (the launcher sets PYTHONDONTWRITEBYTECODE).
     rm -rf /opt/karamtc
 }

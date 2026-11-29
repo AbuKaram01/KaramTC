@@ -2,7 +2,8 @@
 # SPDX-FileCopyrightText: 2026 AbuKaram01
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# Builds karamtc-<ver>-1-any.pkg.tar.zst into packaging/dist/ from the current checkout.
+# Builds karamtc-<ver>-1-x86_64.pkg.tar.zst and karamtc-cuda-<ver>-1-x86_64.pkg.tar.zst
+# into packaging/dist/ from the current checkout.
 #
 # Run it on Arch Linux (or Manjaro, EndeavourOS, CachyOS, ...) as a normal user:
 # makepkg refuses to run as root. Extra arguments are passed to makepkg, for example
@@ -42,11 +43,12 @@ tar -czf "$WORK_DIR/karamtc-$VERSION.tar.gz" \
     --transform "s,^\./,KaramTC-$VERSION/," --transform "s,^\.$,KaramTC-$VERSION," \
     -C "$PROJECT_ROOT" .
 
-info "Building the package with makepkg..."
+info "Building the packages with makepkg..."
 (cd "$WORK_DIR" && SRCDEST="$WORK_DIR" PKGDEST="$OUT_DIR" makepkg --force --clean --cleanbuild "$@")
 
 echo
-ok "Package built in: $OUT_DIR"
+ok "Packages built in: $OUT_DIR"
 ls -la "$OUT_DIR"
 echo
-echo "Install it with:  sudo pacman -U $OUT_DIR/karamtc-$VERSION-1-any.pkg.tar.*"
+echo "Install one with:  sudo pacman -U $OUT_DIR/karamtc-$VERSION-1-x86_64.pkg.tar.*"
+echo "Use the karamtc-cuda-* file for the CUDA build instead; the two conflict with each other."

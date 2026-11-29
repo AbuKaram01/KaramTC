@@ -13,13 +13,15 @@ import subprocess
 import pytest
 
 import config
-from packaging_support import APP_ID, ARCH, ROOT, needs_bash
+from packaging_support import APP_ID, ARCH, ROOT, make_executable, needs_bash
 
 SHELL_SCRIPTS = [
     ROOT / "packaging" / "build.sh",
     ROOT / "packaging" / "build-arch.sh",
     ROOT / "scripts" / "install-debian.sh",
     ROOT / "scripts" / "install-arch.sh",
+    ROOT / "packaging" / "karamtc-setup-venv",
+    ROOT / "packaging" / "karamtc-launcher",
 ]
 
 
@@ -33,11 +35,13 @@ def test_the_pkgbuild_version_matches_the_app_version():
     assert pkgbuild_value("pkgver") == config.VERSION
 
 
-def test_the_pkgbuild_builds_one_architecture_independent_package():
+def test_the_pkgbuild_builds_a_cpu_and_a_cuda_package_that_conflict():
     text = (ARCH / "PKGBUILD").read_text(encoding="utf-8")
-    assert "pkgname=karamtc\n" in text
-    assert "arch=('any')" in text  # Pure Python: nothing is compiled.
-    assert "install=karamtc.install" in text
+    assert "pkgname=('karamtc' 'karamtc-cuda')" in text
+    assert "arch=('x86_64')" in text  # The speech engine's wheels are built for one architecture.
+    assert "conflicts=('karamtc-cuda')" in text and "conflicts=('karamtc')" in text
+    assert "depends=(\"${_depends[@]}\" 'nvidia-utils')" in text
+    assert text.count("install=karamtc.install") == 2
 
 
 def test_the_pkgbuild_builds_from_a_release_style_tarball_so_it_can_go_to_the_aur():
@@ -62,19 +66,28 @@ def test_the_pkgbuild_requires_the_libadwaita_version_the_app_checks_for_at_star
     assert f"'libadwaita>={major}.{minor}'" in (ARCH / "PKGBUILD").read_text(encoding="utf-8")
 
 
-def test_the_install_script_defines_the_pacman_hooks_it_uses():
+def test_the_install_script_never_aborts_the_transaction_and_points_at_the_setup_script():
     content = (ARCH / "karamtc.install").read_text(encoding="utf-8")
-    assert "post_install()" in content and "post_remove()" in content
+    assert "post_install()" in content and "post_upgrade()" in content and "post_remove()" in content
+    assert "if ! /usr/lib/karamtc/setup-venv" in content
     assert "rm -rf /opt/karamtc" in content
 
 
+def test_the_hook_rebuilds_the_environment_after_a_python_upgrade():
+    hook = (ARCH / "karamtc.hook").read_text(encoding="utf-8")
+    assert "Target = python" in hook and "Exec = /usr/lib/karamtc/setup-venv --if-python-changed" in hook
+
+
 @needs_bash
-def test_the_install_script_points_at_the_pip_command_for_the_audio_video_tab():
+def test_a_failed_setup_only_warns_and_says_how_to_run_it_again(tmp_path):
+    failing = make_executable(tmp_path / "setup-venv", "#!/bin/sh\nexit 1\n")
+    script = (ARCH / "karamtc.install").read_text(encoding="utf-8").replace("/usr/lib/karamtc/setup-venv", str(failing))
+    (tmp_path / "karamtc.install").write_text(script, encoding="utf-8")
     result = subprocess.run(
-        ["bash", "-c", f'source "{ARCH / "karamtc.install"}"; post_install'],
-        capture_output=True, text=True, check=True,
+        ["bash", "-c", f'source "{tmp_path / "karamtc.install"}"; post_install'],
+        capture_output=True, text=True, check=True,  # post_install must succeed even when the setup fails
     )
-    assert "faster-whisper" in result.stdout
+    assert "Audio/Video" in result.stdout and str(failing) in result.stdout
 
 
 @needs_bash
@@ -85,12 +98,12 @@ def test_every_shell_script_parses(script):
 
 
 @needs_bash
-def test_the_pkgbuild_parses_and_defines_the_check_and_package_functions():
+def test_the_pkgbuild_parses_and_defines_both_package_functions():
     result = subprocess.run(
-        ["bash", "-c", f'source "{ARCH / "PKGBUILD"}"; declare -F check package'],
+        ["bash", "-c", f'source "{ARCH / "PKGBUILD"}"; declare -F package_karamtc package_karamtc-cuda check'],
         capture_output=True, text=True, check=True,
     )
-    assert sorted(result.stdout.split()) == ["check", "package"]
+    assert result.stdout.split() == ["package_karamtc", "package_karamtc-cuda", "check"]
 
 
 def test_the_desktop_entry_has_the_placeholder_the_installers_fill_in_and_the_app_icon():
@@ -110,12 +123,15 @@ def test_the_build_scripts_read_the_version_from_the_app_and_do_not_delete_each_
         assert 'rm -rf "$OUT_DIR"' not in text and 'rm -rf "$WORK_DIR" "$OUT_DIR"' not in text, script
 
 
-def test_the_deb_is_architecture_independent_like_the_rpm_and_the_arch_package():
-    """The app is pure Python, so the .deb must say `all` (not amd64) and install on ARM machines too."""
+def test_the_deb_and_rpm_are_x86_64_packages_built_in_a_cpu_and_a_cuda_variant():
+    """The speech engine's wheels are built per architecture, so no package is `all`/`noarch` any more."""
     text = (ROOT / "packaging" / "build.sh").read_text(encoding="utf-8")
-    assert "Architecture: all" in text and "karamtc_${VERSION}_all.deb" in text
-    assert "Architecture: amd64" not in text
-    assert "arch=('any')" in (ARCH / "PKGBUILD").read_text(encoding="utf-8")
+    assert "for variant in cpu cuda" in text
+    assert "Architecture: amd64" in text and "Architecture: all" not in text
+    assert "${pkg_name}_${VERSION}_amd64.deb" in text and "${pkg_name}-${VERSION}-1.x86_64.rpm" in text
+    assert "BuildArch:      x86_64" in text and "noarch" not in text
+    assert "Conflicts: $conflicts_pkg" in text and "Conflicts:      $conflicts_pkg" in text
+    assert "arch=('x86_64')" in (ARCH / "PKGBUILD").read_text(encoding="utf-8")
 
 
 def test_build_sh_leaves_the_arch_package_to_build_arch_sh():

@@ -1,0 +1,61 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: 2026 AbuKaram01
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Creates (or rebuilds) KaramTC's private Python environment in /opt/karamtc/venv and installs
+# the speech engine for the Audio/Video tab (faster-whisper) into it. Run by the packages' install
+# scripts and by the pacman hook after a Python upgrade; safe to run by hand:
+#
+#     sudo /usr/lib/karamtc/setup-venv
+#
+#   (no argument)           create the environment if it is missing, and (re)install the packages
+#   --if-python-changed     do nothing unless the system Python's minor version (3.13 -> 3.14)
+#                           differs from the one the environment was made with
+#
+# The environment can see the system's Python packages (PyMuPDF, Pillow and PyGObject come from the
+# distribution), so only the speech engine is installed into it. The cuda variant also installs
+# NVIDIA's cuBLAS and cuDNN, which faster-whisper needs to run on an NVIDIA GPU; the launcher
+# (/usr/bin/karamtc) points LD_LIBRARY_PATH at them.
+#
+# Needs internet access. Without the environment, KaramTC still runs: only the Audio/Video tab
+# is unavailable. KARAMTC_APP_DIR / KARAMTC_PYTHON exist only so this can be tested away from /opt.
+set -eu
+
+APP_DIR="${KARAMTC_APP_DIR:-/opt/karamtc}"
+PYTHON="${KARAMTC_PYTHON:-python3}"
+VENV_DIR="$APP_DIR/venv"
+
+system_version="$("$PYTHON" -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
+venv_version=""
+if [ -f "$VENV_DIR/pyvenv.cfg" ]; then
+    venv_version="$(sed -n 's/^version[[:space:]]*=[[:space:]]*\([0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' "$VENV_DIR/pyvenv.cfg" | head -n 1)"
+fi
+
+if [ "${1:-}" = "--if-python-changed" ]; then
+    [ -d "$VENV_DIR" ] || exit 0
+    [ "$venv_version" = "$system_version" ] && exit 0
+    echo ":: KaramTC: the system Python changed (${venv_version:-unknown} -> $system_version); rebuilding its environment."
+fi
+
+# An environment made by a different Python can't be reused (its packages live in a
+# version-specific folder), so start over rather than patch it up.
+if [ -d "$VENV_DIR" ] && [ "$venv_version" != "$system_version" ]; then
+    rm -rf "$VENV_DIR"
+fi
+
+variant="$(cat "$APP_DIR/variant" 2>/dev/null || echo cpu)"
+
+# The same bounds as requirements.txt (a test keeps the two in step).
+set -- "faster-whisper>=1.1.0,<2.0.0" "av>=11.0.0,<19.0.0"
+if [ "$variant" = "cuda" ]; then
+    set -- "$@" "nvidia-cublas-cu12" "nvidia-cudnn-cu12==9.*"
+    echo ":: KaramTC: setting up the speech engine for the Audio/Video tab (needs internet access;"
+    echo "   the cuda variant also downloads NVIDIA's cuBLAS and cuDNN, which is a large download)."
+else
+    echo ":: KaramTC: setting up the speech engine for the Audio/Video tab (needs internet access)."
+fi
+
+[ -d "$VENV_DIR" ] || "$PYTHON" -m venv --system-site-packages "$VENV_DIR"
+"$VENV_DIR/bin/pip" install --upgrade pip --quiet
+"$VENV_DIR/bin/pip" install --quiet "$@"
+echo ":: KaramTC is ready. Find it in your applications menu, or run: karamtc"
