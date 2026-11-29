@@ -6,6 +6,7 @@
 These tests build the real window, so they need GTK 4, libadwaita and a display (run them with `xvfb-run -a pytest`
 on a headless machine) and are skipped without them.
 """
+import itertools
 import time
 
 import pytest
@@ -19,6 +20,9 @@ def isolated_settings(tmp_path, monkeypatch):
     settings._unsaved.clear()
     yield
     settings._unsaved.clear()
+
+
+_app_numbers = itertools.count(1)
 
 
 def pump(condition=lambda: False, timeout=3.0):
@@ -44,10 +48,14 @@ def running():
     if Gdk.Display.get_default() is None:              # GTK found no display to open
         pytest.skip("no display available")
     Adw.init()
+    from config import APP_ID
     from ui.app import OcrApp
     from ui.main_window import OcrWindow
 
     app = OcrApp()
+    # Every test registers its own application. Where a session bus exists (the CI runners have one), the id of the
+    # previous test's application is still taken until that object is collected, and registering it again fails.
+    app.set_application_id(f"{APP_ID}.Test{next(_app_numbers)}")
     app.set_flags(Gio.ApplicationFlags.NON_UNIQUE)
     assert app.register(None)
     window = OcrWindow(application=app)
