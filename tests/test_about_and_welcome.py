@@ -79,10 +79,11 @@ def menu_labels(model):
     return labels
 
 
-def test_the_main_menu_lists_the_welcome_guide_just_before_about(running):
-    _gtk, _adw, _app, window = running
+def test_the_main_menu_lists_the_welcome_guide_before_about_and_ends_with_quit(running):
+    _gtk, _adw, app, window = running
     model = window._build_main_menu().get_menu_model()
-    assert menu_labels(model) == ["OCR Settings", "Speech Settings", "Welcome Guide", "About"]
+    assert menu_labels(model) == ["OCR Settings", "Speech Settings", "Welcome Guide", "About", "Quit"]
+    assert app.lookup_action("quit") is not None               # The entry does something.
 
 
 def test_the_about_dialog_has_every_field_the_other_programs_fill_in(running):

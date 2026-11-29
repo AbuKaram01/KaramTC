@@ -130,6 +130,7 @@ class OcrWindow(Adw.ApplicationWindow):
         about_section = Gio.Menu()
         about_section.append("Welcome Guide", "win.welcome")
         about_section.append("About", "app.about")
+        about_section.append("Quit", "app.quit")
         menu.append_section(None, about_section)
 
         button = Gtk.MenuButton()
