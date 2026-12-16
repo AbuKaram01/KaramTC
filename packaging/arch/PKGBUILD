@@ -11,9 +11,11 @@
 #
 # Like the .deb/.rpm, the app's own dependencies (PyMuPDF, Pillow, PyGObject, GTK4, libadwaita,
 # Tesseract) are Arch packages. Only the speech engine for the Audio/Video tab (faster-whisper) is
-# not in the official repositories: on install, a private venv is created in /opt/karamtc/venv and
-# the engine is pip-installed there (the cuda package adds NVIDIA's cuBLAS and cuDNN). That needs
-# internet access; without it KaramTC still works, except for the Audio/Video tab. The venv is
+# not in the official repositories, and neither are the packages of the Articles and Telegram tabs
+# (trafilatura, playwright, telethon): on install, a private venv is created in /opt/karamtc/venv and
+# they are pip-installed there (the cuda package adds NVIDIA's cuBLAS and cuDNN). That needs
+# internet access; without it KaramTC still works, except for the Audio/Video, Articles and Telegram
+# tabs. The Chromium for pages that need JavaScript is downloaded from the program. The venv is
 # redone automatically when Arch upgrades Python to a new minor version (see karamtc.hook), since
 # a venv can't survive that.
 #
@@ -23,7 +25,7 @@ pkgbase=karamtc
 pkgname=('karamtc' 'karamtc-cuda')
 pkgver=0.1.0
 pkgrel=1
-pkgdesc='Karam Text Copier - copy text out of images, PDFs and recordings, fully offline'
+pkgdesc='Karam Text Copier - copy text out of images, PDFs and recordings, and save web articles and Telegram channels'
 arch=('x86_64')
 url='https://github.com/AbuKaram01/KaramTC'
 license=('AGPL-3.0-or-later')
@@ -69,7 +71,7 @@ _package_files() {
 
     install -d "$pkgdir/opt/karamtc"
     cp -r "$root/src/main.py" "$root/src/config.py" "$root/src/settings.py" \
-          "$root/src/core" "$root/src/providers" "$root/src/ui" \
+          "$root/src/core" "$root/src/providers" "$root/src/ui" "$root/src/web" \
           "$pkgdir/opt/karamtc/"
     find "$pkgdir/opt/karamtc" -name '__pycache__' -type d -prune -exec rm -rf {} +
     printf '%s\n' "$1" > "$pkgdir/opt/karamtc/variant"

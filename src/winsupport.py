@@ -14,17 +14,26 @@ that import possible), so it stays usable from the install script's "does GTK lo
   as the application's data folder).
 * log_errors_without_a_console() gives a program started with pythonw.exe (the Start menu entry) somewhere to write
   its errors: it has no console, so they would vanish.
+* apply_icon_to_own_windows() and send_toast() are for the running program: GTK 4 has no icon API on Windows, so the
+  title bar and the taskbar get KaramTC's icon this way, and GLib has no notification backend there, so "the job is
+  finished" is shown as a Windows toast.
 """
 from __future__ import annotations
 
+import base64
 import os
+import subprocess
 import sys
 import time
+from xml.sax.saxutils import escape
 
 from config import APP_ID, fallback_base_dir
 
 GTK_DIR_VARIABLE = "KARAMTC_GTK_DIR"
 LOG_FILE_NAME = "karamtc.log"
+ICON_FILE_NAME = "karamtc.ico"
+# The process creation flag that keeps a console window from flashing up for the PowerShell that shows a toast.
+_CREATE_NO_WINDOW = 0x08000000
 # A log bigger than this is started afresh rather than growing forever.
 _LOG_LIMIT_BYTES = 1_000_000
 
@@ -89,6 +98,7 @@ def prepare_runtime() -> str | None:
     """
     if not is_windows():
         return None
+    set_app_user_model_id()
     # First, because GTK's own DLLs may need msvcp140.dll too.
     vcruntime = find_vcruntime()
     if vcruntime is not None:
@@ -216,4 +226,151 @@ def log_errors_without_a_console() -> bool:
     if sys.stderr is None:
         sys.stderr = stream
     _redirect_c_streams(stream)
+    return True
+
+
+# --- Taskbar identity and icon ---
+
+def set_app_user_model_id() -> None:
+    """Give the process its own taskbar identity instead of sharing python.exe's. Errors are ignored."""
+    try:
+        import ctypes
+
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)  # type: ignore[attr-defined]
+    except Exception:
+        pass
+
+
+def icon_file() -> str | None:
+    """Return the path of the multi-size ``.ico`` of the application, or None where it is not present.
+
+    It is looked for in the project folder (a checkout) and in the application folder (an installation); both hold
+    ``data\\windows``.
+    """
+    sources = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    for base in (sources, application_folder()):
+        candidate = os.path.join(base, "data", "windows", ICON_FILE_NAME)
+        if os.path.isfile(candidate):
+            return candidate
+    return None
+
+
+def apply_icon_to_own_windows() -> None:
+    """Best effort: set the title-bar and taskbar icon of this process's visible top-level windows.
+
+    GTK 4 has no icon API on Windows, so the window would show python's icon. Failure is silent: the application
+    works the same without it. Does nothing outside Windows.
+    """
+    icon = icon_file()
+    if not is_windows() or icon is None:
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+        user32.LoadImageW.restype = wintypes.HANDLE
+        user32.LoadImageW.argtypes = [
+            wintypes.HINSTANCE, wintypes.LPCWSTR, wintypes.UINT, ctypes.c_int, ctypes.c_int, wintypes.UINT,
+        ]
+        user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+        # Win32 constants: IMAGE_ICON, LR_LOADFROMFILE and WM_SETICON.
+        image_icon, load_from_file, wm_seticon = 1, 0x10, 0x80
+        # GetSystemMetrics indices 11/12 and 49/50 are SM_CXICON/SM_CYICON and SM_CXSMICON/SM_CYSMICON: the sizes
+        # the shell uses for the large (taskbar, Alt+Tab) and the small (title bar) icon.
+        big = user32.LoadImageW(None, icon, image_icon, user32.GetSystemMetrics(11), user32.GetSystemMetrics(12),
+                                load_from_file)
+        small = user32.LoadImageW(None, icon, image_icon, user32.GetSystemMetrics(49), user32.GetSystemMetrics(50),
+                                  load_from_file)
+        own_pid = os.getpid()
+
+        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        def visit(hwnd, _lparam):
+            # EnumWindows callback; returning True continues the enumeration.
+            pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if pid.value == own_pid and user32.IsWindowVisible(hwnd):
+                # WM_SETICON's wParam selects the slot: 1 = ICON_BIG, 0 = ICON_SMALL.
+                if big:
+                    user32.SendMessageW(hwnd, wm_seticon, 1, big)
+                if small:
+                    user32.SendMessageW(hwnd, wm_seticon, 0, small)
+            return True
+
+        user32.EnumWindows(visit, 0)
+    except Exception:
+        pass
+
+
+# --- Notifications ---
+#
+# GLib's Gio.Notification has no Windows backend, so "your job is finished" would never appear. A toast is raised
+# through Windows PowerShell 5.1 (it ships with Windows 10 and 11 and projects the WinRT toast API), which needs no
+# extra Python package.
+
+def toast_script(title: str, body: str, app_id: str = APP_ID) -> str:
+    """Return the PowerShell program that shows one toast. The text is XML-escaped, then quoted for PowerShell."""
+    def quote(text: str) -> str:
+        return "'" + text.replace("'", "''") + "'"
+
+    xml = (
+        '<toast><visual><binding template="ToastGeneric">'
+        f"<text>{escape(title)}</text><text>{escape(body)}</text>"
+        "</binding></visual></toast>"
+    )
+    manager = "Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications"
+    xml_document = "Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument"
+    return "\n".join([
+        "$ErrorActionPreference = 'Stop'",
+        f"[{manager}, ContentType = WindowsRuntime] | Out-Null",
+        f"[{xml_document}, ContentType = WindowsRuntime] | Out-Null",
+        "$document = New-Object Windows.Data.Xml.Dom.XmlDocument",
+        f"$document.LoadXml({quote(xml)})",
+        "$toast = [Windows.UI.Notifications.ToastNotification]::new($document)",
+        f"[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier({quote(app_id)}).Show($toast)",
+    ])
+
+
+def powershell_command(script: str) -> list[str]:
+    """Return the ``powershell.exe`` arguments that run *script* without quoting problems.
+
+    The script is passed as base64 of its UTF-16LE bytes, the encoding that ``-EncodedCommand`` expects.
+    """
+    encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+    return [
+        "powershell.exe", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden",
+        "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded,
+    ]
+
+
+def register_toast_app(display_name: str = "KaramTC") -> None:
+    """Register the application's identity so toasts carry its name and icon (per user, no admin rights)."""
+    import winreg  # Windows only.
+
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, rf"Software\Classes\AppUserModelId\{APP_ID}") as key:
+        winreg.SetValueEx(key, "DisplayName", 0, winreg.REG_SZ, display_name)
+        icon = icon_file()
+        if icon is not None:
+            winreg.SetValueEx(key, "IconUri", 0, winreg.REG_SZ, icon)
+
+
+def send_toast(title: str, body: str) -> bool:
+    """Show a Windows toast.
+
+    Returns:
+        False when it could not even be attempted (not Windows, the registration failed, or PowerShell could not be
+        started). True only means that the PowerShell process was started; the toast is raised asynchronously and
+        its outcome is not checked.
+    """
+    if not is_windows():
+        return False
+    try:
+        register_toast_app()
+        subprocess.Popen(
+            powershell_command(toast_script(title, body)),
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            creationflags=_CREATE_NO_WINDOW,
+        )
+    except Exception:
+        return False
     return True

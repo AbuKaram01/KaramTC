@@ -19,3 +19,13 @@ av>=11.0.0,<19.0.0
 # PyGObject (GUI only) is best installed as a system package on Linux
 # (see README) rather than through pip, since it binds to your system's
 # GTK/GObject-Introspection libraries — pip alone cannot provide those.
+
+# The Articles and Telegram tabs. Everything else works without these; each tab explains how to install them if
+# they are missing.
+# trafilatura reads the text of an article out of its page, httpx fetches the pages, and playwright drives the
+# Chromium that reads the pages which only show their content after JavaScript runs (the browser itself is
+# downloaded from the app, in Articles and Telegram Settings). telethon talks to Telegram.
+trafilatura>=2.0.0,<3.0.0
+httpx>=0.27.0,<1.0.0
+playwright>=1.40.0,<2.0.0
+telethon>=1.40.0,<2.0.0

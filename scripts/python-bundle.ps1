@@ -5,9 +5,9 @@
 #
 #   * The python.org installer of the Python that the GTK runtime's wheels are for, so that winget and the internet
 #     are not needed to get Python.
-#   * A "wheelhouse": every Python library KaramTC needs (PyMuPDF, Pillow, faster-whisper, PyAV and what those need),
-#     built or downloaded once at build time, so that PyPI and a C++ compiler are not needed when the application is
-#     installed.
+#   * A "wheelhouse": every Python library KaramTC needs (PyMuPDF, Pillow, faster-whisper, PyAV, trafilatura, httpx,
+#     Playwright, Telethon and what those need), built or downloaded once at build time, so that PyPI and a C++
+#     compiler are not needed when the application is installed.
 #
 # Dot-source this file to use its functions:
 #
@@ -247,7 +247,7 @@ function Get-WheelhouseProblem([string]$Folder, [string]$Minor = '') {
     if (-not $Folder -or -not (Test-Path -LiteralPath $Folder)) { return "there is no folder $Folder" }
     $names = @(Get-ChildItem -LiteralPath $Folder -Filter '*.whl' -ErrorAction SilentlyContinue |
                ForEach-Object { $_.Name.ToLower() })
-    foreach ($needed in 'pymupdf-', 'pillow-', 'faster_whisper-', 'ctranslate2-', 'av-') {
+    foreach ($needed in 'pymupdf-', 'pillow-', 'faster_whisper-', 'ctranslate2-', 'av-', 'trafilatura-', 'httpx-', 'playwright-', 'telethon-') {
         if (-not @($names | Where-Object { $_.StartsWith($needed) })) {
             return "it has no $($needed.TrimEnd('-')) wheel (it has $($names.Count) wheels)"
         }

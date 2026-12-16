@@ -5,8 +5,9 @@
 
 The guide has three pages, walked through with Back and Next::
 
-    1. Welcome    what the program does, in three lines
-    2. Get ready  the OCR languages and the speech model, and where their settings are
+    1. Welcome    what the program does, one line for each of its five tabs
+    2. Get ready  the OCR languages, the speech model, the browser for web pages and the Telegram account, and where
+                  their settings are
     3. Finish     how to start, and how to open the guide again
 
 It opens from the main menu ("Welcome Guide") whenever the user wants it.
@@ -36,8 +37,13 @@ _FEATURES = [
     ("audio-x-generic-symbolic", "Audio and video",
      "Turn a recording into a text file or into subtitles (SRT or WebVTT), with a speech model that runs on your "
      "computer."),
-    ("security-high-symbolic", "Private and offline",
-     "Everything runs on your computer. The internet is only used to download OCR languages and the speech model."),
+    ("web-browser-symbolic", "Web articles",
+     "Paste the link of an article and press Add, then Start. KaramTC saves each article as a Markdown file."),
+    ("mail-send-symbolic", "Telegram channels",
+     "Sign in once, add your channels, and save their messages and files on your computer."),
+    ("security-high-symbolic", "Private",
+     "Everything runs on your computer. The internet is only used for the articles and channels you name, and to "
+     "download OCR languages, the speech model and the browser."),
 ]
 _SETUP_STEPS = [
     ("preferences-system-symbolic", "OCR languages",
@@ -45,8 +51,15 @@ _SETUP_STEPS = [
      "quality. No sudo needed."),
     ("audio-x-generic-symbolic", "Speech model",
      "Open Speech Settings to download a speech model, or to use a faster-whisper model folder you already have."),
+    ("web-browser-symbolic", "Browser for web pages",
+     "Some pages only show their text after JavaScript runs. Open Articles and Telegram Settings to download Chromium "
+     "once, so KaramTC can read them. Skip it if you only read simple pages."),
+    ("mail-send-symbolic", "Telegram account",
+     "Telegram gives every user an API ID and hash for free, at my.telegram.org. Type them in Articles and Telegram "
+     "Settings, then press Sign In in the Telegram tab."),
     ("view-list-symbolic", "Pick a tab",
-     "PDF, Image and Audio/Video sit at the top of the window. KaramTC opens on the tab you used last."),
+     "PDF, Image, Audio/Video, Articles and Telegram sit at the top of the window. KaramTC opens on the tab you "
+     "used last."),
 ]
 
 
@@ -122,9 +135,12 @@ class WelcomeDialog(Adw.Dialog):
     def _welcome_page(self) -> Gtk.Widget:
         theme = Gtk.IconTheme.get_for_display(Gdk.Display.get_default())
         icon = APP_ID if theme.has_icon(APP_ID) else _FALLBACK_ICON
-        page = status_page(icon, "Welcome to KaramTC", "Copy the text out of images, PDFs and recordings, fully offline.")
+        page = status_page(
+            icon, "Welcome to KaramTC",
+            "Copy the text out of images, PDFs and recordings, and save web articles and Telegram channels.",
+        )
         page.set_child(_rows(_FEATURES))
-        page.add_css_class("compact")  # a smaller icon, so the three rows fit without scrolling
+        page.add_css_class("compact")  # a smaller icon, so that as many of the five rows as possible fit
         return _page(page)
 
     def _setup_page(self) -> Gtk.Widget:
@@ -132,7 +148,7 @@ class WelcomeDialog(Adw.Dialog):
         heading = Gtk.Label(label="Get ready", wrap=True, justify=Gtk.Justification.CENTER)
         heading.add_css_class("title-1")
         box.append(heading)
-        intro = dim_label("Two settings are worth a look first, both in the main menu. Then pick a tab.")
+        intro = dim_label("A few settings are worth a look first. They are all in the main menu.")
         intro.set_wrap(True)
         intro.set_justify(Gtk.Justification.CENTER)
         box.append(intro)
@@ -142,7 +158,8 @@ class WelcomeDialog(Adw.Dialog):
     def _finish_page(self) -> Gtk.Widget:
         return _page(status_page(
             "object-select-symbolic", "You're all set",
-            "Choose a tab and open a file to start. You can open this guide again from the main menu: Welcome Guide.",
+            "Choose a tab, then open a file or add a link to start. You can open this guide again from the main menu: "
+            "Welcome Guide.",
         ))
 
     # --- Moving between the pages ---

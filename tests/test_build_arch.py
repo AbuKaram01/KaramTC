@@ -102,7 +102,8 @@ def test_each_arch_package_contains_the_app_launcher_desktop_file_icon_hook_setu
     app = pkg / "opt" / "karamtc"
 
     for file in ("main.py", "config.py", "settings.py", "core/__init__.py", "providers/registry.py",
-                 "providers/tesseract/engine.py", "ui/app.py", "ui/main_window.py", "ui/media_tab/missing_engine.py"):
+                 "providers/tesseract/engine.py", "ui/app.py", "ui/main_window.py", "ui/media_tab/missing_engine.py",
+                 "web/__init__.py", "web/gui/tabs/articles_tab.py", "web/telegram/archiver.py"):
         assert (app / file).is_file(), file
     assert (app / "variant").read_text() == variant + "\n"
     assert not list(pkg.rglob("__pycache__"))

@@ -101,7 +101,7 @@ Ok 'the install script used the GTK runtime that came with the installer'
 # 3b. What the install script did about Python and its libraries, from the log it keeps. The installer carries the
 # libraries (a wheelhouse), so none may have been downloaded or compiled, and Python itself must not have needed winget.
 $wheelhouse = Join-Path $App 'wheelhouse'
-foreach ($library in 'pymupdf', 'pillow', 'faster_whisper', 'ctranslate2', 'av') {
+foreach ($library in 'pymupdf', 'pillow', 'faster_whisper', 'ctranslate2', 'av', 'trafilatura', 'httpx', 'playwright', 'telethon') {
     $wheels = @(Get-ChildItem $wheelhouse -Filter '*.whl' -ErrorAction SilentlyContinue |
                 Where-Object { $_.Name.ToLower().StartsWith("$library-") })
     if (-not $wheels) {

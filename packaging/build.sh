@@ -73,7 +73,7 @@ build_payload() {
     local payload="$1" variant="$2"
     mkdir -p "$payload/opt/karamtc"
     cp -r "$PROJECT_ROOT/src/main.py" "$PROJECT_ROOT/src/config.py" "$PROJECT_ROOT/src/settings.py" \
-          "$PROJECT_ROOT/src/core" "$PROJECT_ROOT/src/providers" "$PROJECT_ROOT/src/ui" \
+          "$PROJECT_ROOT/src/core" "$PROJECT_ROOT/src/providers" "$PROJECT_ROOT/src/ui" "$PROJECT_ROOT/src/web" \
           "$payload/opt/karamtc/"
     find "$payload/opt/karamtc" -name "__pycache__" -type d -exec rm -rf {} + 2>/dev/null || true
     printf '%s\n' "$variant" > "$payload/opt/karamtc/variant"
@@ -133,12 +133,14 @@ Depends: python3 (>= 3.10), python3-venv, python3-pip, python3-gi, python3-gi-ca
 Recommends: hicolor-icon-theme
 Conflicts: $conflicts_pkg
 Maintainer: $MAINTAINER
-Description: Copy text out of images, PDFs and recordings (Karam Text Copier)${summary_suffix}
+Description: Copy text out of images, PDFs and recordings, and save web articles and Telegram channels (Karam Text Copier)${summary_suffix}
  A GTK4 + libadwaita desktop app for extracting text from images (JPEG,
- PNG, WebP) and PDFs, with hybrid direct-text/OCR extraction, and for
- transcribing audio and video. Fully offline once installed: on install it
- downloads the speech engine for the Audio/Video tab into a private Python
- environment (needs internet access then; everything else works without it).${description_extra}
+ PNG, WebP) and PDFs, with hybrid direct-text/OCR extraction, for
+ transcribing audio and video, and for saving web articles and Telegram
+ channels. The images, PDFs and recordings never leave the computer: on
+ install it downloads the packages of the Audio/Video, Articles and Telegram
+ tabs into a private Python environment (needs internet access then; the
+ Image and PDF tabs work without it).${description_extra}
 CONTROL
 
     cat > "$deb_root/DEBIAN/postinst" << 'POSTINST'
@@ -196,7 +198,7 @@ POSTRM
 Name:           $pkg_name
 Version:        $VERSION
 Release:        1
-Summary:        Copy text out of images, PDFs and recordings (Karam Text Copier)${summary_suffix}
+Summary:        Copy text out of images, PDFs and recordings, and save web articles and Telegram channels (Karam Text Copier)${summary_suffix}
 License:        AGPL-3.0-or-later
 URL:            https://github.com/AbuKaram01/KaramTC
 BuildArch:      x86_64
@@ -223,10 +225,12 @@ Conflicts:      $conflicts_pkg
 
 %description
 A GTK4 + libadwaita desktop app for extracting text from images (JPEG,
-PNG, WebP) and PDFs, with hybrid direct-text/OCR extraction, and for
-transcribing audio and video. Fully offline once installed: on install it
-downloads the speech engine for the Audio/Video tab into a private Python
-environment (needs internet access then; everything else works without it).${description_extra}
+PNG, WebP) and PDFs, with hybrid direct-text/OCR extraction, for
+transcribing audio and video, and for saving web articles and Telegram
+channels. The images, PDFs and recordings never leave the computer: on
+install it downloads the packages of the Audio/Video, Articles and Telegram
+tabs into a private Python environment (needs internet access then; the
+Image and PDF tabs work without it).${description_extra}
 
 %install
 rm -rf %{buildroot}

@@ -59,7 +59,7 @@ else
     info "Reusing existing .venv"
 fi
 
-info "Installing Python dependencies (PyMuPDF, Pillow, faster-whisper)..."
+info "Installing Python dependencies (PyMuPDF, Pillow, faster-whisper, trafilatura, playwright, telethon)..."
 .venv/bin/pip install --upgrade pip -q
 .venv/bin/pip install -r requirements.txt -q
 ok "Python dependencies installed."

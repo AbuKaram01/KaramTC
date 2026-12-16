@@ -3,8 +3,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
 # Creates (or rebuilds) KaramTC's private Python environment in /opt/karamtc/venv and installs
-# the speech engine for the Audio/Video tab (faster-whisper) into it. Run by the packages' install
-# scripts and by the pacman hook after a Python upgrade; safe to run by hand:
+# into it the speech engine for the Audio/Video tab (faster-whisper) and the packages of the
+# Articles and Telegram tabs (trafilatura, httpx, playwright and telethon). Run by the packages'
+# install scripts and by the pacman hook after a Python upgrade; safe to run by hand:
 #
 #     sudo /usr/lib/karamtc/setup-venv
 #
@@ -13,12 +14,14 @@
 #                           differs from the one the environment was made with
 #
 # The environment can see the system's Python packages (PyMuPDF, Pillow and PyGObject come from the
-# distribution), so only the speech engine is installed into it. The cuda variant also installs
+# distribution), so only the packages above are installed into it. The cuda variant also installs
 # NVIDIA's cuBLAS and cuDNN, which faster-whisper needs to run on an NVIDIA GPU; the launcher
 # (/usr/bin/karamtc) points LD_LIBRARY_PATH at them.
 #
-# Needs internet access. Without the environment, KaramTC still runs: only the Audio/Video tab
-# is unavailable. KARAMTC_APP_DIR / KARAMTC_PYTHON exist only so this can be tested away from /opt.
+# Needs internet access. Without the environment, KaramTC still runs: only the Audio/Video,
+# Articles and Telegram tabs are unavailable (each says how to install what it needs). The
+# Chromium for pages that need JavaScript is not part of this: it is downloaded from the program,
+# in Articles and Telegram Settings. KARAMTC_APP_DIR / KARAMTC_PYTHON exist only so this can be tested away from /opt.
 set -eu
 
 APP_DIR="${KARAMTC_APP_DIR:-/opt/karamtc}"
@@ -47,12 +50,15 @@ variant="$(cat "$APP_DIR/variant" 2>/dev/null || echo cpu)"
 
 # The same bounds as requirements.txt (a test keeps the two in step).
 set -- "faster-whisper>=1.1.0,<2.0.0" "av>=11.0.0,<19.0.0"
+set -- "$@" "trafilatura>=2.0.0,<3.0.0" "httpx>=0.27.0,<1.0.0" "playwright>=1.40.0,<2.0.0" "telethon>=1.40.0,<2.0.0"
 if [ "$variant" = "cuda" ]; then
     set -- "$@" "nvidia-cublas-cu12" "nvidia-cudnn-cu12==9.*"
-    echo ":: KaramTC: setting up the speech engine for the Audio/Video tab (needs internet access;"
-    echo "   the cuda variant also downloads NVIDIA's cuBLAS and cuDNN, which is a large download)."
+    echo ":: KaramTC: setting up the speech engine for the Audio/Video tab and the packages of the Articles and"
+    echo "   Telegram tabs (needs internet access; the cuda variant also downloads NVIDIA's cuBLAS and cuDNN,"
+    echo "   which is a large download)."
 else
-    echo ":: KaramTC: setting up the speech engine for the Audio/Video tab (needs internet access)."
+    echo ":: KaramTC: setting up the speech engine for the Audio/Video tab and the packages of the Articles and"
+    echo "   Telegram tabs (needs internet access)."
 fi
 
 [ -d "$VENV_DIR" ] || "$PYTHON" -m venv --system-site-packages "$VENV_DIR"

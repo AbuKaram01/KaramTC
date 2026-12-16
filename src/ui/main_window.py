@@ -3,9 +3,10 @@
 
 """Main application window: header, tabs, and what spans them.
 
-The tabs themselves live in ui/pdf_tab, ui/image_tab and ui/media_tab. The window only wires them together: the
-toast overlay, the OCR and Speech Settings entry points, the guard against quitting mid-job, and remembering
-where the user left off (size, maximized state, last tab).
+The tabs themselves live in ui/pdf_tab, ui/image_tab and ui/media_tab; the Articles and Telegram tabs are looked
+after by ui/web_tabs. The window only wires them together: the toast overlay, the entry points of the settings
+dialogs, the guard against quitting mid-job, and remembering where the user left off (size, maximized state, last
+tab).
 """
 
 from __future__ import annotations
@@ -25,7 +26,9 @@ from ui.install_warning import build_install_warning_page
 from ui.media_tab import MediaTab
 from ui.ocr_settings import present_ocr_settings
 from ui.pdf_tab import PdfTab
+from ui.platform_support import windows_support
 from ui.speech_settings import present_speech_settings
+from ui.web_tabs import ARTICLES, TAB_IDS, TELEGRAM, WebTabs
 from ui.welcome import WelcomeDialog
 
 # Tab identifiers: names of the pages in the tab stack and values stored as the "last tab" setting.
@@ -35,15 +38,19 @@ _TABS = [
     (_TAB_PDF, "x-office-document-symbolic", "PDF"),
     (_TAB_IMAGE, "image-x-generic-symbolic", "Image"),
     (_TAB_MEDIA, "audio-x-generic-symbolic", "Audio/Video"),
+    (ARTICLES, "web-browser-symbolic", "Articles"),
+    (TELEGRAM, "mail-send-symbolic", "Telegram"),
 ]
-# The tabs that need Tesseract. The Audio/Video tab does not.
+# The tabs that need Tesseract. The Audio/Video, Articles and Telegram tabs do not.
 _OCR_TABS = (_TAB_PDF, _TAB_IMAGE)
+# At this width or below the tab buttons of the header show only their icons, so that five tabs fit a narrow window.
+_COMPACT_WIDTH_SP = 640
 # Pages of the root stack: the tabs, or the install-Tesseract warning shown in their place.
 _CONTENT_TABS, _CONTENT_WARNING = "tabs", "warning"
 # Resizing fires many times a second; the window state is written once it settles.
 _STATE_SAVE_DELAY_MS = 400
 
-# Bodies of the "Extraction still running" dialog, one per kind of job that quitting would interrupt.
+# Bodies of the "still running" dialog, one per kind of job that quitting would interrupt.
 _PDF_RUNNING_BODY = (
     "A PDF extraction is still running. Progress is saved as it "
     "goes, so you can resume from where it left off next time you "
@@ -61,10 +68,11 @@ _MEDIA_RUNNING_BODY = (
 
 
 class OcrWindow(Adw.ApplicationWindow):
-    """The application window: a header with the tab switcher and main menu above the PDF, Image and Audio/Video tabs.
+    """The application window: a header with the tab switcher and main menu above the five tabs.
 
-    On start-up the window restores its saved size, maximized state and last tab. It locks the Settings entry
-    points while a job is running and asks for confirmation before quitting in the middle of one.
+    The tabs are PDF, Image, Audio/Video, Articles and Telegram. On start-up the window restores its saved size,
+    maximized state and last tab. It locks the Settings entry points while a job is running and asks for
+    confirmation before quitting in the middle of one.
     """
 
     def __init__(self, **kwargs):
@@ -72,6 +80,7 @@ class OcrWindow(Adw.ApplicationWindow):
         self.set_title(APP_NAME)
         self._state_save_id = 0
         self._welcome_dialog = None
+        self._web = WebTabs(self, self.show_toast, self._select_tab)
         self.set_default_size(*self._size_that_fits_the_screen(*saved_settings.window_size()))
         self.set_size_request(*saved_settings.WINDOW_MIN_SIZE)
         if saved_settings.window_maximized():
@@ -91,6 +100,8 @@ class OcrWindow(Adw.ApplicationWindow):
         self._content_stack.add_named(self._build_tabs(), _CONTENT_TABS)
 
         self.connect("close-request", self._on_close_request)
+        # GTK 4 has no icon API on Windows: the title bar and the taskbar get the icon of the program otherwise.
+        self.connect("map", self._on_map)
         self._tesseract_installed = is_installed()
         self._select_tab(self._remembered_tab(), remember=False)
         # Connected last, so restoring the window above doesn't count as the user changing it.
@@ -114,10 +125,17 @@ class OcrWindow(Adw.ApplicationWindow):
         self._speech_action = Gio.SimpleAction.new("speech-settings", None)
         self._speech_action.connect("activate", self._on_open_speech_settings)
         self.add_action(self._speech_action)
+        web_settings_action = Gio.SimpleAction.new("web-settings", None)
+        web_settings_action.connect("activate", lambda *_: self._web.open_settings())
+        self.add_action(web_settings_action)
+        history_action = Gio.SimpleAction.new("history", None)
+        history_action.connect("activate", lambda *_: self._web.open_history())
+        self.add_action(history_action)
         welcome_action = Gio.SimpleAction.new("welcome", None)
         welcome_action.connect("activate", self._on_open_welcome)
         self.add_action(welcome_action)
         header.pack_end(self._build_main_menu())
+        self._add_compact_layout()
         return header
 
     @staticmethod
@@ -126,7 +144,11 @@ class OcrWindow(Adw.ApplicationWindow):
         settings_section = Gio.Menu()
         settings_section.append("OCR Settings", "win.ocr-settings")
         settings_section.append("Speech Settings", "win.speech-settings")
+        settings_section.append("Articles and Telegram Settings", "win.web-settings")
         menu.append_section(None, settings_section)
+        history_section = Gio.Menu()
+        history_section.append("Articles and Telegram History", "win.history")
+        menu.append_section(None, history_section)
         about_section = Gio.Menu()
         about_section.append("Welcome Guide", "win.welcome")
         about_section.append("About", "app.about")
@@ -144,6 +166,7 @@ class OcrWindow(Adw.ApplicationWindow):
         box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         box.add_css_class("linked")
         box.set_halign(Gtk.Align.CENTER)
+        self._tab_contents: dict[str, Adw.ButtonContent] = {}
         self._tab_buttons = {tab: self._tab_button(icon, label, tab) for tab, icon, label in _TABS}
         self._current_tab = _TAB_PDF
         self._tab_buttons[_TAB_PDF].set_active(True)  # PDF is the first (default) tab.
@@ -157,8 +180,23 @@ class OcrWindow(Adw.ApplicationWindow):
         content.set_label(label)
         button = Gtk.ToggleButton()
         button.set_child(content)
+        # The name is also the tooltip, for when a narrow window leaves only the icon.
+        button.set_tooltip_text(label)
         button.connect("clicked", lambda *_: self._select_tab(tab))
+        self._tab_contents[tab] = content
         return button
+
+    def _on_map(self, *_) -> None:
+        windows = windows_support()
+        if windows is not None:
+            windows.apply_icon_to_own_windows()
+
+    def _add_compact_layout(self) -> None:
+        """Hide the labels of the tab buttons in a narrow window, so that all five tabs fit the header."""
+        compact = Adw.Breakpoint.new(Adw.BreakpointCondition.parse(f"max-width: {_COMPACT_WIDTH_SP}sp"))
+        for content in self._tab_contents.values():
+            compact.add_setter(content, "label", "")
+        self.add_breakpoint(compact)
 
     def _build_tabs(self) -> Gtk.Stack:
         self._tab_stack = Gtk.Stack()
@@ -179,6 +217,8 @@ class OcrWindow(Adw.ApplicationWindow):
         self._tab_stack.add_named(self._pdf_tab, _TAB_PDF)
         self._tab_stack.add_named(self._image_tab, _TAB_IMAGE)
         self._tab_stack.add_named(self._media_tab, _TAB_MEDIA)
+        for tab in TAB_IDS:
+            self._tab_stack.add_named(self._web.page(tab), tab)
         self._tab_stack.set_visible_child_name(_TAB_PDF)
         return self._tab_stack
 
@@ -188,6 +228,8 @@ class OcrWindow(Adw.ApplicationWindow):
             self._remember(saved_settings.LAST_TAB, tab)
         for name, button in self._tab_buttons.items():
             button.set_active(name == tab)
+        if tab in TAB_IDS:
+            self._web.open(tab)
         self._tab_stack.set_visible_child_name(tab)
         self._update_content()
 
@@ -321,28 +363,36 @@ class OcrWindow(Adw.ApplicationWindow):
         to stop partway (and why the next launch shows a "resume" banner).
         """
         self.save_window_state()
-        body = self._running_job_description()
-        if body is None:
+        running = self._running_job()
+        if running is None:
             return False  # Nothing running: let the window close normally.
 
+        heading, body = running
         dialogs.confirm(
-            self, "Extraction still running", body,
+            self, heading, body,
             accept_id="quit", accept_label="Quit anyway", on_accept=self._quit,
             cancel_label="Keep working",
         )
         return True  # Block the close until the dialog is answered.
 
-    def _running_job_description(self) -> str | None:
-        """Return what to tell the user about the job that quitting would interrupt, or None if there is none."""
+    def _running_job(self) -> tuple[str, str] | None:
+        """Return the heading and the text to tell the user about the job that quitting would interrupt.
+
+        None when there is none.
+        """
         if self._pdf_tab.is_running():
-            return _PDF_RUNNING_BODY
+            return "Extraction still running", _PDF_RUNNING_BODY
         if self._media_tab.is_running():
-            return _MEDIA_RUNNING_BODY
+            return "Extraction still running", _MEDIA_RUNNING_BODY
         if self._image_tab.is_busy():
-            return _IMAGE_RUNNING_BODY
+            return "Extraction still running", _IMAGE_RUNNING_BODY
+        web_body = self._web.running_job()
+        if web_body is not None:
+            return "Job still running", web_body
         return None
 
     def _quit(self) -> None:
+        self._web.cancel()
         app = self.get_application()
         if app is not None:
             app.quit()

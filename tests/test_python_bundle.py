@@ -85,6 +85,10 @@ def make_wheelhouse_folder(
         ("ctranslate2", f"{tag}-{tag}-win_amd64"),
         ("av", f"{tag}-{tag}-win_amd64"),
         ("tqdm", "py3-none-any"),
+        ("trafilatura", "py3-none-any"),
+        ("httpx", "py3-none-any"),
+        ("playwright", "py3-none-win_amd64"),
+        ("telethon", "py3-none-any"),
     ):
         if name.lower() not in skip:
             (folder / f"{name}-1.0-{wheel_tag}.whl").write_bytes(b"x")
@@ -359,7 +363,8 @@ def test_the_wheelhouse_check_names_the_libraries_that_requirements_txt_asks_for
         .split(", ")
     )
     named = {name.replace("-", "") for name in named}
-    assert asked == {"pymupdf", "pillow", "faster_whisper", "av"}, asked
+    expected = {"pymupdf", "pillow", "faster_whisper", "av", "trafilatura", "httpx", "playwright", "telethon"}
+    assert asked == expected, asked
     # Every top-level library is checked for ...
     assert asked <= named, (asked, named)
     # ... and so is the engine under faster-whisper.

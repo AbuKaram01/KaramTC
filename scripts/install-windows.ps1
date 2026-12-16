@@ -27,7 +27,8 @@
 .PARAMETER PythonVersion
     Force a Python version, e.g. 3.13. By default it follows the PyGObject wheel of the GTK runtime.
 .PARAMETER SkipHeavy
-    Install only what the tests need (pytest, PyMuPDF, Pillow): no faster-whisper, PyAV or Tesseract.
+    Install only what the tests need (pytest, PyMuPDF, Pillow and the libraries of the Articles and Telegram tabs):
+    no faster-whisper, PyAV or Tesseract.
 .PARAMETER SkipTesseract
     Do not install Tesseract OCR (without it the application only shows how to install it).
 .PARAMETER NoShortcut
@@ -332,7 +333,8 @@ if ($SkipHeavy) {
 
 Info 'Installing the Python dependencies...'
 if ($SkipHeavy) {
-    Pip @('install', '--quiet', 'pytest', 'pymupdf>=1.24.0,<2.0.0', 'Pillow>=10.0.0,<13.0.0')
+    Pip @('install', '--quiet', 'pytest', 'pymupdf>=1.24.0,<2.0.0', 'Pillow>=10.0.0,<13.0.0',
+          'trafilatura>=2.0.0,<3.0.0', 'httpx>=0.27.0,<1.0.0', 'playwright>=1.40.0,<2.0.0', 'telethon>=1.40.0,<2.0.0')
 } else {
     $requirements = Join-Path $ProjectRoot 'requirements.txt'
     $installed = $false
@@ -382,8 +384,8 @@ if (-not $NoShortcut) {
     $shortcut.TargetPath       = $venvPythonW
     $shortcut.Arguments        = '"' + (Join-Path $ProjectRoot 'src\main.py') + '"'
     $shortcut.WorkingDirectory = $ProjectRoot
-    $shortcut.Description      = ('Copy text out of images and PDFs, and transcribe audio and video, ' +
-                                  'fully offline')
+    $shortcut.Description      = ('Copy text out of images and PDFs, transcribe audio and video, ' +
+                                  'and save web articles and Telegram channels')
     $icon = Join-Path $ProjectRoot 'data\windows\karamtc.ico'
     if (Test-Path $icon) { $shortcut.IconLocation = "$icon,0" }
     $shortcut.Save()

@@ -63,7 +63,8 @@ def test_the_deb_carries_the_app_the_launcher_the_setup_script_and_the_variant(d
     subprocess.run(["dpkg-deb", "--raw-extract", str(deb), str(tmp_path)], check=True)
 
     assert (tmp_path / "opt/karamtc/variant").read_text() == variant + "\n"
-    for file in ("main.py", "ui/app.py", "ui/media_tab/missing_engine.py", "providers/registry.py"):
+    for file in ("main.py", "ui/app.py", "ui/media_tab/missing_engine.py", "providers/registry.py",
+                 "web/__init__.py", "web/gui/tabs/articles_tab.py", "web/telegram/archiver.py"):
         assert (tmp_path / "opt/karamtc" / file).is_file(), file
     assert not list(tmp_path.rglob("__pycache__"))
     assert (tmp_path / "usr/bin/karamtc").stat().st_mode & 0o111

@@ -82,8 +82,14 @@ def menu_labels(model):
 def test_the_main_menu_lists_the_welcome_guide_before_about_and_ends_with_quit(running):
     _gtk, _adw, app, window = running
     model = window._build_main_menu().get_menu_model()
-    assert menu_labels(model) == ["OCR Settings", "Speech Settings", "Welcome Guide", "About", "Quit"]
+    assert menu_labels(model) == [
+        "OCR Settings", "Speech Settings", "Articles and Telegram Settings",
+        "Articles and Telegram History",
+        "Welcome Guide", "About", "Quit",
+    ]
     assert app.lookup_action("quit") is not None               # The entry does something.
+    for action in ("ocr-settings", "speech-settings", "web-settings", "history", "welcome"):
+        assert window.lookup_action(action) is not None        # Every entry of the window menu does something.
 
 
 def test_the_about_dialog_has_every_field_the_other_programs_fill_in(running):
@@ -101,6 +107,7 @@ def test_the_about_dialog_has_every_field_the_other_programs_fill_in(running):
     assert about.get_issue_url() == "https://github.com/AbuKaram01/KaramTC/issues"
     assert about.get_license_type() == gtk.License.AGPL_3_0
     assert "recordings" in about.get_comments()
+    assert "Telegram" in about.get_comments()
 
 
 def test_the_welcome_guide_walks_through_three_pages_and_opens_only_once(running):
@@ -123,10 +130,16 @@ def test_the_welcome_guide_walks_through_three_pages_and_opens_only_once(running
     assert pump(lambda: isinstance(window.get_visible_dialog(), WelcomeDialog))
     guide = window.get_visible_dialog()
     assert (guide._next.get_label(), guide._back.get_visible()) == ("Next", False)
+    first_page = " ".join(labels(guide._pages[0]))
+    for tab_topic in ("Images and PDFs", "Audio and video", "Web articles", "Telegram channels"):
+        assert tab_topic in first_page                         # One row for each of the five tabs.
 
     guide._next.emit("clicked")
     assert (guide._index, guide._next.get_label(), guide._back.get_visible()) == (1, "Next", True)
     assert any("OCR" in text for text in labels(guide._pages[1]))
+    setup_page = " ".join(labels(guide._pages[1]))
+    for step in ("Speech model", "Browser for web pages", "Telegram account", "Articles and Telegram Settings"):
+        assert step in setup_page
     guide._next.emit("clicked")
     assert (guide._index, guide._next.get_label(), guide._back.get_visible()) == (2, "Get Started", True)
     assert any("You're all set" in text for text in labels(guide._pages[2]))
