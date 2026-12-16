@@ -106,7 +106,13 @@ def make_project(folder: Path) -> Path:
         "\n"
         "# Speech recognition.\n"
         "faster-whisper>=1.0,<2.0\n"
-        "av>=1.0,<19.0\n",
+        "av>=1.0,<19.0\n"
+        "\n"
+        "# The Articles and Telegram tabs.\n"
+        "trafilatura>=1.0,<2.0\n"
+        "httpx>=1.0,<2.0\n"
+        "playwright>=1.0,<2.0\n"
+        "telethon>=1.0,<2.0\n",
         encoding="utf-8",
     )
     return folder
@@ -117,6 +123,8 @@ def make_index(folder: Path, python_tag: str, compiled_tag: str | None = None) -
     for name in ("pymupdf", "Pillow", "av", "ctranslate2"):
         make_wheel(folder, name, tag=compiled_tag or python_tag)
     make_wheel(folder, "faster-whisper", requires=("ctranslate2>=1.0",))
+    for name in ("trafilatura", "httpx", "playwright", "telethon"):  # pure Python or platform-neutral: no compiled tag
+        make_wheel(folder, name)
     return folder
 
 

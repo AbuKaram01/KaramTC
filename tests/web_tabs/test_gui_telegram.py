@@ -1140,7 +1140,9 @@ def make_window():
 
     def make():
         app = OcrApp()
-        app.set_application_id(f"{APP_ID}.Test{next(_app_numbers)}")  # a bus that already has one cannot take another
+        # Its own names: another test file takes "...Test1" and so on, and a session bus (CI has one) refuses a
+        # second application at the same path.
+        app.set_application_id(f"{APP_ID}.WebTabsTest{next(_app_numbers)}")
         app.set_flags(Gio.ApplicationFlags.NON_UNIQUE)
         assert app.register(None)
         window = OcrWindow(application=app)

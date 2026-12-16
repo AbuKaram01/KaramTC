@@ -585,7 +585,12 @@ def github_summary(report: Report) -> str:
 # --- What was loaded ---
 
 # The modules that ``loaded`` imports when no ``--import`` is given: the libraries of the program.
-DEFAULT_IMPORTS = ("faster_whisper", "ctranslate2", "onnxruntime", "av", "pymupdf", "PIL.Image")
+# What the program imports that carries compiled code: the speech engine, PyMuPDF and Pillow, and the libraries of the
+# Articles and Telegram tabs (trafilatura brings lxml and regex, Playwright's sync API brings greenlet).
+DEFAULT_IMPORTS = (
+    "faster_whisper", "ctranslate2", "onnxruntime", "av", "pymupdf", "PIL.Image",
+    "trafilatura", "httpx", "telethon", "playwright.sync_api",
+)
 
 
 def classify_loaded(paths: list[str], app: Path, python_home: Path | None, windows_dirs) -> dict[str, list[str]]:
