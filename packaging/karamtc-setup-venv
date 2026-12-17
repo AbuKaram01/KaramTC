@@ -19,7 +19,9 @@
 # (/usr/bin/karamtc) points LD_LIBRARY_PATH at them.
 #
 # Needs internet access. Without the environment, KaramTC still runs: only the Audio/Video,
-# Articles and Telegram tabs are unavailable (each says how to install what it needs). The
+# Articles and Telegram tabs are unavailable (each says how to install what it needs). The packages
+# of the Articles and Telegram tabs and the speech engine are installed one after the other and
+# reported separately: one that fails does not stop the other. The
 # Chromium for pages that need JavaScript is not part of this: it is downloaded from the program,
 # in Articles and Telegram Settings. KARAMTC_APP_DIR / KARAMTC_PYTHON exist only so this can be tested away from /opt.
 set -eu
@@ -48,20 +50,34 @@ fi
 
 variant="$(cat "$APP_DIR/variant" 2>/dev/null || echo cpu)"
 
-# The same bounds as requirements.txt (a test keeps the two in step).
-set -- "faster-whisper>=1.1.0,<2.0.0" "av>=11.0.0,<19.0.0"
-set -- "$@" "trafilatura>=2.0.0,<3.0.0" "httpx>=0.27.0,<1.0.0" "playwright>=1.40.0,<2.0.0" "telethon>=1.40.0,<2.0.0"
-if [ "$variant" = "cuda" ]; then
-    set -- "$@" "nvidia-cublas-cu12" "nvidia-cudnn-cu12==9.*"
-    echo ":: KaramTC: setting up the speech engine for the Audio/Video tab and the packages of the Articles and"
-    echo "   Telegram tabs (needs internet access; the cuda variant also downloads NVIDIA's cuBLAS and cuDNN,"
-    echo "   which is a large download)."
-else
-    echo ":: KaramTC: setting up the speech engine for the Audio/Video tab and the packages of the Articles and"
-    echo "   Telegram tabs (needs internet access)."
-fi
-
 [ -d "$VENV_DIR" ] || "$PYTHON" -m venv --system-site-packages "$VENV_DIR"
 "$VENV_DIR/bin/pip" install --upgrade pip --quiet
-"$VENV_DIR/bin/pip" install --quiet "$@"
+
+# Two separate installations, so that one that fails (a library that has no build for a very new Python yet, say)
+# does not take the other down with it: pip installs all or nothing of what it is given in one call. Both are
+# tried, each says on its own if it failed, and the script fails at the end if either did.
+failed=""
+
+# The same bounds as requirements.txt (a test keeps the two in step).
+echo ":: KaramTC: setting up the packages of the Articles and Telegram tabs (needs internet access)."
+set -- "trafilatura>=2.0.0,<3.0.0" "httpx>=0.27.0,<1.0.0" "playwright>=1.40.0,<2.0.0" "telethon>=1.40.0,<2.0.0"
+if ! "$VENV_DIR/bin/pip" install --quiet "$@"; then
+    echo "KaramTC: the packages of the Articles and Telegram tabs could not be set up." >&2
+    failed=1
+fi
+
+set -- "faster-whisper>=1.1.0,<2.0.0" "av>=11.0.0,<19.0.0"
+if [ "$variant" = "cuda" ]; then
+    set -- "$@" "nvidia-cublas-cu12" "nvidia-cudnn-cu12==9.*"
+    echo ":: KaramTC: setting up the speech engine for the Audio/Video tab (needs internet access; the cuda variant"
+    echo "   also downloads NVIDIA's cuBLAS and cuDNN, which is a large download)."
+else
+    echo ":: KaramTC: setting up the speech engine for the Audio/Video tab (needs internet access)."
+fi
+if ! "$VENV_DIR/bin/pip" install --quiet "$@"; then
+    echo "KaramTC: the speech engine for the Audio/Video tab could not be set up." >&2
+    failed=1
+fi
+
+[ -z "$failed" ] || exit 1
 echo ":: KaramTC is ready. Find it in your applications menu, or run: karamtc"

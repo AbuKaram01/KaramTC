@@ -152,7 +152,10 @@ jobs:
   # upgrade does) and removes it. A package name that exists on one distribution and not on another fails here, and not
   # on a user's computer.
   # A distribution marked experimental is one the project does not claim to support yet: its job may fail without
-  # failing the workflow. Take the mark off when it passes.
+  # failing the workflow. Add the mark to a new distribution, and take it off when it passes.
+  # A distribution marked allow_no_speech is one where the speech engine of the Audio/Video tab cannot be installed
+  # yet, because a library it needs (onnxruntime) has no build for that distribution's very new Python. The check then
+  # passes with a warning, and everything else is still required. Take the mark off when the library catches up.
   linux-packages:
     if: github.event_name != 'workflow_dispatch'
     name: linux-package (${{ matrix.name }})
@@ -162,9 +165,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: ubuntu-24.04, image: 'ubuntu:24.04', format: deb, experimental: false}
-          - {name: fedora, image: 'fedora:latest', format: rpm, experimental: false}
-          - {name: debian-13, image: 'debian:trixie', format: deb, experimental: true}
+          - {name: ubuntu-24.04, image: 'ubuntu:24.04', format: deb, experimental: false, allow_no_speech: 0}
+          - {name: fedora, image: 'fedora:latest', format: rpm, experimental: false, allow_no_speech: 1}
+          - {name: debian-13, image: 'debian:trixie', format: deb, experimental: false, allow_no_speech: 0}
     steps:
       - uses: actions/checkout@v7
       - name: Build the packages
@@ -175,8 +178,8 @@ jobs:
       - name: Install, run, upgrade and remove the ${{ matrix.format }} package on ${{ matrix.image }}
         run: |
           package=$(ls packaging/dist/karamtc[_-][0-9]*.${{ matrix.format }})
-          docker run --rm -v "$PWD:/work" -w /work ${{ matrix.image }} \
-            bash packaging/check-installed.sh ${{ matrix.format }} "$package"
+          docker run --rm -v "$PWD:/work" -w /work -e KARAMTC_CHECK_ALLOW_NO_SPEECH=${{ matrix.allow_no_speech }} \
+            ${{ matrix.image }} bash packaging/check-installed.sh ${{ matrix.format }} "$package"
       # The packages are the same whichever distribution tested them, so one job keeps them.
       - uses: actions/upload-artifact@v7
         if: matrix.name == 'ubuntu-24.04'

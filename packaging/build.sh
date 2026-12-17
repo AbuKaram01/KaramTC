@@ -153,11 +153,11 @@ if command -v gtk-update-icon-cache >/dev/null 2>&1; then
 fi
 case "$1" in
     configure)
-        # Only the Audio/Video tab needs what this downloads, so a failure here (no internet,
-        # say) must not make the install itself fail.
+        # Only the Audio/Video, Articles and Telegram tabs need what this downloads, so a failure
+        # here (no internet, say) must not make the install itself fail.
         if ! /usr/lib/karamtc/setup-venv; then
-            echo "KaramTC: the speech engine for the Audio/Video tab could not be set up."
-            echo "Everything else works. Fix the cause (internet connection?) and run:"
+            echo "KaramTC: not everything it downloads could be set up (the messages above say what)."
+            echo "The rest works. Fix the cause (internet connection?) and run:"
             echo "    sudo /usr/lib/karamtc/setup-venv"
         fi
         ;;
@@ -246,11 +246,11 @@ cp -a $payload/. %{buildroot}/
 
 %post
 gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor >/dev/null 2>&1 || :
-# Only the Audio/Video tab needs what this downloads, so a failure here (no internet, say)
-# must not make the install itself fail.
+# Only the Audio/Video, Articles and Telegram tabs need what this downloads, so a failure here
+# (no internet, say) must not make the install itself fail.
 if ! /usr/lib/karamtc/setup-venv; then
-    echo "KaramTC: the speech engine for the Audio/Video tab could not be set up."
-    echo "Everything else works. Fix the cause (internet connection?) and run:"
+    echo "KaramTC: not everything it downloads could be set up (the messages above say what)."
+    echo "The rest works. Fix the cause (internet connection?) and run:"
     echo "    sudo /usr/lib/karamtc/setup-venv"
 fi
 

@@ -22,12 +22,19 @@
 #   6. installing the package again over itself (what an upgrade does) leaves a working installation;
 #   7. removing the package removes everything it installed.
 # Only the first failure is reported: the exit code is 1 and the line that starts with "FAIL" says what went wrong.
+#
+# KARAMTC_CHECK_ALLOW_NO_SPEECH=1 lets the check pass on a distribution where the speech engine of the Audio/Video tab
+# cannot be installed (a Python newer than what its libraries have been built for): that is said on a line that
+# starts with "WARN", and the engine is not looked for afterwards. Everything else is still required, so the packages
+# of the Articles and Telegram tabs, which the install script sets up apart from the speech engine, must be there.
 
 set -euo pipefail
 
 FORMAT="${1:-}"
 PACKAGE="${2:-}"
 APP_ID="io.github.AbuKaram01.KaramTC"
+ALLOW_NO_SPEECH="${KARAMTC_CHECK_ALLOW_NO_SPEECH:-0}"
+SPEECH_MISSING=0
 SCRATCH="$(mktemp -d)"
 LOG="$SCRATCH/log.txt"
 trap 'rm -rf "$SCRATCH"' EXIT
@@ -76,6 +83,21 @@ install_test_tools() {
     fi
 }
 
+# What the install script said about what it could not set up (it does not fail the install, so only its words tell).
+check_setup_messages() {
+    if grep -q "packages of the Articles and Telegram tabs could not be set up" "$1"; then
+        fail "the install script could not set up the packages of the Articles and Telegram tabs (see the log above)"
+    fi
+    if grep -q "speech engine for the Audio/Video tab could not be set up" "$1"; then
+        if [ "$ALLOW_NO_SPEECH" = 1 ]; then
+            SPEECH_MISSING=1
+            echo "WARN  the speech engine could not be set up on this distribution (allowed for it in the CI matrix)"
+        else
+            fail "the install script could not set up the speech engine of the Audio/Video tab (see the log above)"
+        fi
+    fi
+}
+
 # ---- 1. Install ----
 # On a machine that has it already, installing the same version would change nothing and the checks would look at
 # an older installation, so a machine like that is refused.
@@ -92,10 +114,7 @@ if ! install_package > "$LOG" 2>&1; then
 fi
 cat "$LOG"
 echo "::endgroup::"
-# The install script must not fail the install (no internet, say), so only its own message tells that it failed.
-if grep -q "could not be set up" "$LOG"; then
-    fail "the install script could not set up the private Python environment (see the install log above)"
-fi
+check_setup_messages "$LOG"
 ok "the package installed, with the dependencies of this distribution"
 
 # ---- 2. The files ----
@@ -111,8 +130,10 @@ ok "the program, the launcher, the menu entry and the icon are in place"
 # ---- 3. The private Python environment ----
 check_environment() {
     [ -x /opt/karamtc/venv/bin/python3 ] || fail "there is no private Python environment in /opt/karamtc/venv"
-    /opt/karamtc/venv/bin/python3 - > "$LOG" 2>&1 <<'PYTHON' || fail "a library the program needs cannot be imported" "$LOG"
+    CHECK_SPEECH=$((1 - SPEECH_MISSING)) /opt/karamtc/venv/bin/python3 - > "$LOG" 2>&1 <<'PYTHON' \
+        || fail "a library the program needs cannot be imported" "$LOG"
 import importlib
+import os
 
 import gi
 
@@ -126,9 +147,12 @@ try:
     importlib.import_module("pymupdf")
 except ImportError:
     importlib.import_module("fitz")  # what older PyMuPDF packages of the distributions are called
-for name in ("PIL.Image", "faster_whisper", "av", "trafilatura", "httpx", "telethon", "playwright.sync_api"):
+names = ["PIL.Image", "trafilatura", "httpx", "telethon", "playwright.sync_api"]
+if os.environ["CHECK_SPEECH"] == "1":
+    names += ["faster_whisper", "av"]
+for name in names:
     importlib.import_module(name)
-print("every library imports")
+print("every library imports" if os.environ["CHECK_SPEECH"] == "1" else "every library imports (but the speech engine)")
 PYTHON
     sed 's/^/    /' "$LOG"
 }
@@ -198,7 +222,7 @@ if ! install_again > "$LOG" 2>&1; then
 fi
 cat "$LOG"
 echo "::endgroup::"
-grep -q "could not be set up" "$LOG" && fail "the install script failed the second time (see the log above)"
+check_setup_messages "$LOG"
 check_environment
 ok "installing the package again over itself leaves a working installation"
 
@@ -217,3 +241,4 @@ ok "removing the package removed everything it installed"
 
 echo
 echo "RESULT: $(basename "$PACKAGE") installs, runs, upgrades and uninstalls on $PRETTY."
+[ "$SPEECH_MISSING" -eq 0 ] || echo "        (without the speech engine of the Audio/Video tab, which could not be installed there)"

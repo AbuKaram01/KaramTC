@@ -127,7 +127,8 @@ def test_a_failed_setup_only_warns_and_says_how_to_run_it_again(tmp_path):
         ["bash", "-c", f'source "{tmp_path / "karamtc.install"}"; post_install'],
         capture_output=True, text=True, check=True,  # post_install must succeed even when the setup fails
     )
-    assert "Audio/Video" in result.stdout and str(failing) in result.stdout
+    assert "not everything" in result.stdout and str(failing) in result.stdout
+    assert "Audio/Video" not in result.stdout  # the setup script itself says which tab; this only says to run it again
 
 
 @needs_bash

@@ -17,8 +17,9 @@ import pytest
 from packaging_support import ROOT, make_executable, needs_bash
 
 SCRIPT = ROOT / "packaging" / "karamtc-setup-venv"
-WEB = "trafilatura>=2.0.0,<3.0.0 httpx>=0.27.0,<1.0.0 playwright>=1.40.0,<2.0.0 telethon>=1.40.0,<2.0.0"
-SPEECH = f"pip install --quiet faster-whisper>=1.1.0,<2.0.0 av>=11.0.0,<19.0.0 {WEB}"
+WEB = ("pip install --quiet trafilatura>=2.0.0,<3.0.0 httpx>=0.27.0,<1.0.0 "
+       "playwright>=1.40.0,<2.0.0 telethon>=1.40.0,<2.0.0")
+SPEECH = "pip install --quiet faster-whisper>=1.1.0,<2.0.0 av>=11.0.0,<19.0.0"
 NVIDIA = "nvidia-cublas-cu12 nvidia-cudnn-cu12==9.*"
 
 
@@ -38,6 +39,8 @@ case "$1" in
 #!/bin/sh
 echo "pip $*" >> "{log}"
 [ -z "$FAKE_PIP_FAILS" ] || exit 1
+# Fails only the installation whose packages include this text (a library that one Python has no build of).
+[ -z "$FAKE_PIP_FAILS_ON" ] || case "$*" in *"$FAKE_PIP_FAILS_ON"*) exit 1 ;; esac
 PIP
         chmod +x "$DIR/bin/pip" ;;
 esac
@@ -45,7 +48,7 @@ esac
     return bin_dir
 
 
-def run_setup(tmp_path, *arguments, variant=None, version="3.13", pip_fails=False, check=True):
+def run_setup(tmp_path, *arguments, variant=None, version="3.13", pip_fails=False, pip_fails_on=None, check=True):
     """Run karamtc-setup-venv against the stand-in python; return the calls it made, the folder and the result."""
     log = tmp_path / "calls.log"
     log.write_text("")  # Only this run's calls.
@@ -57,23 +60,24 @@ def run_setup(tmp_path, *arguments, variant=None, version="3.13", pip_fails=Fals
     env = {**os.environ, "KARAMTC_APP_DIR": str(app_dir), "KARAMTC_PYTHON": str(bin_dir / "python3")}
     if pip_fails:
         env["FAKE_PIP_FAILS"] = "1"
+    if pip_fails_on:
+        env["FAKE_PIP_FAILS_ON"] = pip_fails_on
     result = subprocess.run(["sh", str(SCRIPT), *arguments], check=check, env=env, capture_output=True, text=True)
     return log.read_text(encoding="utf-8").splitlines(), app_dir, result
 
 
 @needs_bash
-def test_the_cpu_variant_installs_the_speech_engine_and_the_packages_of_the_web_tabs(tmp_path):
+def test_the_cpu_variant_installs_the_packages_of_the_web_tabs_and_then_the_speech_engine(tmp_path):
     calls, app_dir, _ = run_setup(tmp_path, variant="cpu")
     assert calls[0] == f"python3 -m venv {app_dir}/venv"
     assert "install --upgrade pip" in calls[1]
-    assert calls[2] == SPEECH and len(calls) == 3
+    assert calls[2:] == [WEB, SPEECH]
 
 
 @needs_bash
 def test_the_cuda_variant_also_installs_nvidias_cublas_and_cudnn(tmp_path):
     calls, _app_dir, _ = run_setup(tmp_path, variant="cuda")
-    assert calls[-1] == f"{SPEECH} {NVIDIA}"
-    assert len(calls) == 3  # One pip call for everything.
+    assert calls[2:] == [WEB, f"{SPEECH} {NVIDIA}"]  # NVIDIA's libraries belong to the speech engine
 
 
 @needs_bash
@@ -127,6 +131,25 @@ def test_a_failing_pip_makes_the_script_fail_so_the_installers_can_warn(tmp_path
     _calls, _app_dir, result = run_setup(tmp_path, variant="cpu", pip_fails=True, check=False)
     assert result.returncode != 0
     assert "is ready" not in result.stdout
+
+
+@needs_bash
+def test_a_speech_engine_that_cannot_be_installed_does_not_take_the_web_packages_down_with_it(tmp_path):
+    """The case of a distribution whose Python is newer than what onnxruntime has been built for."""
+    calls, _app_dir, result = run_setup(tmp_path, variant="cpu", pip_fails_on="faster-whisper", check=False)
+    assert calls[2:] == [WEB, SPEECH]                          # the web packages were installed, the speech one tried
+    assert result.returncode != 0 and "is ready" not in result.stdout
+    assert "the speech engine for the Audio/Video tab could not be set up" in result.stderr
+    assert "Articles and Telegram tabs could not be set up" not in result.stderr
+
+
+@needs_bash
+def test_web_packages_that_cannot_be_installed_do_not_stop_the_speech_engine(tmp_path):
+    calls, _app_dir, result = run_setup(tmp_path, variant="cpu", pip_fails_on="trafilatura", check=False)
+    assert calls[2:] == [WEB, SPEECH]                          # the speech engine was installed anyway
+    assert result.returncode != 0
+    assert "the packages of the Articles and Telegram tabs could not be set up" in result.stderr
+    assert "speech engine for the Audio/Video tab could not be set up" not in result.stderr
 
 
 def test_the_packages_have_the_bounds_of_requirements_txt():

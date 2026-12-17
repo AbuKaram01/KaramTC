@@ -2,11 +2,12 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
 post_install() {
-    # Only the Audio/Video tab needs what this downloads, and a failure here must not abort the
-    # pacman transaction (the package files are already in place); say what to do instead.
+    # Only the Audio/Video, Articles and Telegram tabs need what this downloads, and a failure here
+    # must not abort the pacman transaction (the package files are already in place); say what to do
+    # instead.
     if ! /usr/lib/karamtc/setup-venv; then
-        echo "==> WARNING: the speech engine for KaramTC's Audio/Video tab could not be set up."
-        echo "    Everything else works. Fix the cause (internet connection?) and run:"
+        echo "==> WARNING: not everything KaramTC downloads could be set up (the messages above say what)."
+        echo "    The rest works. Fix the cause (internet connection?) and run:"
         echo "        sudo /usr/lib/karamtc/setup-venv"
     fi
 }

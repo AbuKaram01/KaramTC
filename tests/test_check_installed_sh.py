@@ -8,6 +8,8 @@ import re
 import subprocess
 from pathlib import Path
 
+from packaging_support import needs_bash
+
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "packaging" / "check-installed.sh"
 BUILD = ROOT / "packaging" / "build.sh"
@@ -17,11 +19,13 @@ WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
 IMPORT_NAMES = {"faster-whisper": "faster_whisper"}
 
 
+@needs_bash
 def test_the_script_is_valid_bash():
     done = subprocess.run(["bash", "-n", str(SCRIPT)], capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
 
 
+@needs_bash
 def test_the_script_refuses_to_run_without_a_package_instead_of_touching_the_machine():
     done = subprocess.run(["bash", str(SCRIPT), "deb", "/there/is/no/such.deb"], capture_output=True, text=True)
     assert done.returncode == 2
@@ -60,3 +64,12 @@ def test_the_workflow_runs_the_script_on_a_deb_and_on_an_rpm_distribution():
     # The one that is not experimental is what the project claims to support: Ubuntu's LTS and Fedora.
     assert re.search(r"name: ubuntu-24\.04.*experimental: false", text)
     assert re.search(r"name: fedora.*experimental: false", text)
+    assert re.search(r"name: debian-13.*experimental: false", text)    # it passed its first run
+
+
+def test_a_distribution_without_the_speech_engine_is_allowed_only_where_the_matrix_says_so():
+    text = WORKFLOW.read_text(encoding="utf-8")
+    assert "KARAMTC_CHECK_ALLOW_NO_SPEECH=${{ matrix.allow_no_speech }}" in text
+    allowed = re.findall(r"name: (\S+),.*allow_no_speech: 1", text)
+    assert allowed == ["fedora"]            # Ubuntu, the LTS the project claims, has to install the speech engine
+    assert "KARAMTC_CHECK_ALLOW_NO_SPEECH" in SCRIPT.read_text(encoding="utf-8")
