@@ -145,6 +145,47 @@ jobs:
           name: karamtc-windows-setup
           path: packaging/dist/*.exe
 
+  # Builds the .deb and .rpm packages and installs each on a clean machine of the distribution it is for (a container),
+  # the way a user would. packaging/check-installed.sh installs it (the package manager of the distribution resolves the
+  # dependencies from the distribution's own repositories), checks the files and the private Python environment that
+  # the install script makes, starts the program, opens its five tabs, installs the package again over itself (what an
+  # upgrade does) and removes it. A package name that exists on one distribution and not on another fails here, and not
+  # on a user's computer.
+  # A distribution marked experimental is one the project does not claim to support yet: its job may fail without
+  # failing the workflow. Take the mark off when it passes.
+  linux-packages:
+    if: github.event_name != 'workflow_dispatch'
+    name: linux-package (${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    continue-on-error: ${{ matrix.experimental }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: ubuntu-24.04, image: 'ubuntu:24.04', format: deb, experimental: false}
+          - {name: fedora, image: 'fedora:latest', format: rpm, experimental: false}
+          - {name: debian-13, image: 'debian:trixie', format: deb, experimental: true}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rpm
+          bash packaging/build.sh
+      - name: Install, run, upgrade and remove the ${{ matrix.format }} package on ${{ matrix.image }}
+        run: |
+          package=$(ls packaging/dist/karamtc[_-][0-9]*.${{ matrix.format }})
+          docker run --rm -v "$PWD:/work" -w /work ${{ matrix.image }} \
+            bash packaging/check-installed.sh ${{ matrix.format }} "$package"
+      # The packages are the same whichever distribution tested them, so one job keeps them.
+      - uses: actions/upload-artifact@v7
+        if: matrix.name == 'ubuntu-24.04'
+        with:
+          name: karamtc-linux-packages
+          path: |
+            packaging/dist/*.deb
+            packaging/dist/*.rpm
+
   # Manual only. Builds the installer and runs it the way a user would (silently), on a machine from which Python has
   # been taken away, then checks that Python came from the installer inside it and the Python libraries from the
   # wheelhouse inside it (nothing downloaded), that GTK came from inside it too (nothing is downloaded into

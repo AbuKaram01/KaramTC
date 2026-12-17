@@ -1,0 +1,219 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 AbuKaram01
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Installs a KaramTC package (.deb or .rpm) the way a user would, on a machine that has nothing of KaramTC, and
+# checks that what was installed works. It is the Linux counterpart of the checks that CI runs on the Windows
+# installer. It must run as root, on a throw-away machine: it installs and removes packages.
+#
+#   packaging/check-installed.sh deb packaging/dist/karamtc_<version>_amd64.deb
+#   packaging/check-installed.sh rpm packaging/dist/karamtc-<version>-1.x86_64.rpm
+#
+# CI runs it in a container of each distribution that the project claims to support (see
+# .github/workflows/ci.yml). What it checks, in this order:
+#   1. the package installs, with the dependencies that the distribution's own repositories provide;
+#   2. the files are where the launcher, the menu entry and the icon expect them;
+#   3. the install script made the private Python environment, and what the tabs need can be imported in it
+#      (GTK and libadwaita from the distribution, the speech engine and the libraries of the Articles and Telegram
+#      tabs from pip);
+#   4. the menu entry is valid;
+#   5. the program starts and stays up (under a virtual display), and all five tabs open, none of them showing the
+#      page that says its packages are missing;
+#   6. installing the package again over itself (what an upgrade does) leaves a working installation;
+#   7. removing the package removes everything it installed.
+# Only the first failure is reported: the exit code is 1 and the line that starts with "FAIL" says what went wrong.
+
+set -euo pipefail
+
+FORMAT="${1:-}"
+PACKAGE="${2:-}"
+APP_ID="io.github.AbuKaram01.KaramTC"
+SCRATCH="$(mktemp -d)"
+LOG="$SCRATCH/log.txt"
+trap 'rm -rf "$SCRATCH"' EXIT
+
+ok()   { printf 'OK  %s\n' "$1"; }
+info() { printf '==> %s\n' "$1"; }
+# Print what the last command said (if a file is given), then stop.
+fail() {
+    printf 'FAIL  %s\n' "$1" >&2
+    [ -n "${2:-}" ] && [ -s "$2" ] && { echo "--- output ---" >&2; cat "$2" >&2; }
+    exit 1
+}
+
+case "$FORMAT" in
+    deb|rpm) ;;
+    *) echo "Usage: $0 <deb|rpm> <package file>" >&2; exit 2 ;;
+esac
+[ -f "$PACKAGE" ] || { echo "There is no package at: $PACKAGE" >&2; exit 2; }
+[ "$(id -u)" -eq 0 ] || { echo "Run this as root, on a machine you do not mind changing." >&2; exit 2; }
+PACKAGE="$(realpath "$PACKAGE")"
+
+# A name for the report, and the name the package manager knows the package by.
+PRETTY="$(. /etc/os-release && printf '%s' "${PRETTY_NAME:-unknown}")"
+PACKAGE_NAME="$(basename "$PACKAGE" | sed -E 's/^(karamtc(-cuda)?)[_-].*/\1/')"
+info "Checking $(basename "$PACKAGE") on $PRETTY"
+
+# ---- The package manager of this distribution ----
+export DEBIAN_FRONTEND=noninteractive
+install_package() {
+    if [ "$FORMAT" = deb ]; then apt-get install -y "$PACKAGE"; else dnf install -y "$PACKAGE"; fi
+}
+install_again() {
+    # What an upgrade (or a reinstall) runs: the same maintainer scripts, over an existing installation.
+    if [ "$FORMAT" = deb ]; then apt-get install -y --reinstall "$PACKAGE"; else rpm -Uvh --replacepkgs "$PACKAGE"; fi
+}
+remove_package() {
+    if [ "$FORMAT" = deb ]; then apt-get remove -y "$PACKAGE_NAME"; else dnf remove -y "$PACKAGE_NAME"; fi
+}
+install_test_tools() {
+    # Only what the checks need to look at the program: a virtual display and a validator. Installed after the
+    # package, so that nothing in it hides a dependency that the package forgot to name.
+    if [ "$FORMAT" = deb ]; then
+        apt-get install -y xvfb xauth desktop-file-utils
+    else
+        dnf install -y xorg-x11-server-Xvfb xauth desktop-file-utils
+    fi
+}
+
+# ---- 1. Install ----
+# On a machine that has it already, installing the same version would change nothing and the checks would look at
+# an older installation, so a machine like that is refused.
+if { [ "$FORMAT" = deb ] && dpkg-query -W -f='${db:Status-Abbrev}' "$PACKAGE_NAME" 2> /dev/null | grep -q '^ii'; } \
+   || { [ "$FORMAT" = rpm ] && rpm -q "$PACKAGE_NAME" > /dev/null 2>&1; }; then
+    echo "$PACKAGE_NAME is already installed on this machine. Run this on a clean one." >&2
+    exit 2
+fi
+[ "$FORMAT" = deb ] && apt-get update -qq
+echo "::group::Installing $(basename "$PACKAGE")"
+if ! install_package > "$LOG" 2>&1; then
+    echo "::endgroup::"
+    fail "the package could not be installed" "$LOG"
+fi
+cat "$LOG"
+echo "::endgroup::"
+# The install script must not fail the install (no internet, say), so only its own message tells that it failed.
+if grep -q "could not be set up" "$LOG"; then
+    fail "the install script could not set up the private Python environment (see the install log above)"
+fi
+ok "the package installed, with the dependencies of this distribution"
+
+# ---- 2. The files ----
+for path in /usr/bin/karamtc /usr/lib/karamtc/setup-venv \
+            "/usr/share/applications/$APP_ID.desktop" "/usr/share/icons/hicolor/scalable/apps/$APP_ID.svg" \
+            /opt/karamtc/main.py /opt/karamtc/ui/main_window.py \
+            /opt/karamtc/web/gui/tabs/articles_tab.py /opt/karamtc/web/gui/tabs/telegram_tab.py; do
+    [ -e "$path" ] || fail "the package did not install $path"
+done
+[ -x /usr/bin/karamtc ] || fail "/usr/bin/karamtc is not executable"
+ok "the program, the launcher, the menu entry and the icon are in place"
+
+# ---- 3. The private Python environment ----
+check_environment() {
+    [ -x /opt/karamtc/venv/bin/python3 ] || fail "there is no private Python environment in /opt/karamtc/venv"
+    /opt/karamtc/venv/bin/python3 - > "$LOG" 2>&1 <<'PYTHON' || fail "a library the program needs cannot be imported" "$LOG"
+import importlib
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+from gi.repository import Adw, Gtk
+
+print("GTK %d.%d, libadwaita %d.%d" % (Gtk.get_major_version(), Gtk.get_minor_version(),
+                                       Adw.get_major_version(), Adw.get_minor_version()))
+try:
+    importlib.import_module("pymupdf")
+except ImportError:
+    importlib.import_module("fitz")  # what older PyMuPDF packages of the distributions are called
+for name in ("PIL.Image", "faster_whisper", "av", "trafilatura", "httpx", "telethon", "playwright.sync_api"):
+    importlib.import_module(name)
+print("every library imports")
+PYTHON
+    sed 's/^/    /' "$LOG"
+}
+check_environment
+ok "GTK, libadwaita and every Python library of the five tabs import in the private environment"
+
+# ---- 4. The menu entry ----
+install_test_tools > "$LOG" 2>&1 || fail "the tools that the checks need could not be installed" "$LOG"
+desktop-file-validate "/usr/share/applications/$APP_ID.desktop" > "$LOG" 2>&1 \
+    || fail "the menu entry is not valid" "$LOG"
+ok "the menu entry is valid"
+
+# ---- 5. The program runs ----
+# Nothing of the user's: the program writes its settings and data into these.
+export XDG_CONFIG_HOME="$SCRATCH/config" XDG_DATA_HOME="$SCRATCH/data" HOME="$SCRATCH/home"
+mkdir -p "$HOME"
+# A container has no graphics card: draw in software, as GTK does by itself once it has failed to find one.
+export GSK_RENDERER=cairo LIBGL_ALWAYS_SOFTWARE=1
+
+# The real launcher, as the menu entry runs it. Still alive when the timeout stops it (exit code 124) is a pass.
+set +e
+xvfb-run -a timeout 15 karamtc > "$LOG" 2>&1
+code=$?
+set -e
+[ "$code" -eq 124 ] || fail "the program stopped by itself (exit code $code) instead of staying up for 15 seconds" "$LOG"
+grep -q "Traceback" "$LOG" && fail "the program printed an error while it ran" "$LOG"
+ok "the program was still running after 15 seconds"
+
+# The code that was installed, with the libraries of the private environment: every tab has to open.
+cat > "$SCRATCH/tabs.py" <<'PYTHON'
+import sys
+import time
+
+sys.path.insert(0, "/opt/karamtc")
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+from gi.repository import Adw, GLib
+
+Adw.init()
+from ui.main_window import OcrWindow
+
+window = OcrWindow()
+window.present()
+for tab in ("pdf", "image", "media", "articles", "telegram"):
+    window._select_tab(tab, remember=False)
+    end = time.monotonic() + 0.3
+    while time.monotonic() < end:
+        GLib.MainContext.default().iteration(False)
+        time.sleep(0.01)
+    print("opened the %s tab" % tab)
+assert window._web.articles_tab is not None, "the Articles tab shows the page for missing packages"
+assert window._web.telegram_tab is not None, "the Telegram tab shows the page for missing packages"
+print("all five tabs are there")
+PYTHON
+xvfb-run -a /opt/karamtc/venv/bin/python3 "$SCRATCH/tabs.py" > "$LOG" 2>&1 \
+    || fail "the main window or one of its five tabs could not be opened" "$LOG"
+sed 's/^/    /' "$LOG"
+ok "all five tabs open, with what the package installed"
+
+# ---- 6. Installing over the installation (an upgrade) ----
+echo "::group::Installing the package again over itself"
+if ! install_again > "$LOG" 2>&1; then
+    echo "::endgroup::"
+    fail "installing the package over itself failed" "$LOG"
+fi
+cat "$LOG"
+echo "::endgroup::"
+grep -q "could not be set up" "$LOG" && fail "the install script failed the second time (see the log above)"
+check_environment
+ok "installing the package again over itself leaves a working installation"
+
+# ---- 7. Removing ----
+echo "::group::Removing the package"
+if ! remove_package > "$LOG" 2>&1; then
+    echo "::endgroup::"
+    fail "the package could not be removed" "$LOG"
+fi
+cat "$LOG"
+echo "::endgroup::"
+for path in /opt/karamtc /usr/bin/karamtc /usr/lib/karamtc "/usr/share/applications/$APP_ID.desktop"; do
+    [ ! -e "$path" ] || fail "removing the package left $path behind"
+done
+ok "removing the package removed everything it installed"
+
+echo
+echo "RESULT: $(basename "$PACKAGE") installs, runs, upgrades and uninstalls on $PRETTY."
