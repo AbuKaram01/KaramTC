@@ -67,8 +67,14 @@ install_package() {
     if [ "$FORMAT" = deb ]; then apt-get install -y "$PACKAGE"; else dnf install -y "$PACKAGE"; fi
 }
 install_again() {
-    # What an upgrade (or a reinstall) runs: the same maintainer scripts, over an existing installation.
-    if [ "$FORMAT" = deb ]; then apt-get install -y --reinstall "$PACKAGE"; else rpm -Uvh --replacepkgs "$PACKAGE"; fi
+    # What an upgrade (or a reinstall) runs: the same maintainer scripts, over an existing installation. rpm itself
+    # (unlike dnf, which installed the package the first time) refuses a package that is not signed, and this one
+    # is not: the signature is the only thing it is told not to look at.
+    if [ "$FORMAT" = deb ]; then
+        apt-get install -y --reinstall "$PACKAGE"
+    else
+        rpm -Uvh --replacepkgs --nosignature "$PACKAGE"
+    fi
 }
 remove_package() {
     if [ "$FORMAT" = deb ]; then apt-get remove -y "$PACKAGE_NAME"; else dnf remove -y "$PACKAGE_NAME"; fi
