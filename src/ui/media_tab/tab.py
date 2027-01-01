@@ -21,10 +21,12 @@ from gi.repository import Adw, Gio, GLib, Gtk
 
 import settings as app_settings
 from core.media import (
-    MEDIA_EXTENSIONS, MediaReadError, TranscriptionCancelledError, probe_media, run_media_transcription,
-    speech_engine_installed,
+    MEDIA_EXTENSIONS, MediaReadError, TranscriptionCancelledError, format_clock, language_name, probe_media,
+    run_media_transcription, speech_engine_installed,
 )
 from core.media.journal import TranscriptJournal
+from history_store import LocalHistory, new_local_entry
+from tools import MEDIA
 from ui import dialogs, file_dialogs, saved_settings
 from ui.formatting import format_bytes, format_duration
 from ui.media_tab import job_setup
@@ -45,6 +47,13 @@ _MODE_SELECT, _MODE_PROGRESS, _MODE_DONE = "select", "progress", "done"
 _NO_FILE_TITLE = "\u2014"
 
 
+def _describe_done(result) -> str:
+    """The line of the history for a transcription that finished: how long, how many segments, which language."""
+    return " \u00b7 ".join([
+        format_clock(result.duration), f"{result.segment_count} segments", language_name(result.language),
+    ])
+
+
 class MediaTab(Adw.Bin):
     """The Audio/Video tab: choose a recording, set the options, transcribe it, then open or copy the text.
 
@@ -54,12 +63,21 @@ class MediaTab(Adw.Bin):
     Args:
         on_running_changed: Called whenever a transcription starts or ends.
         on_open_speech_settings: Opens the Speech Settings dialog.
+        history: Where the transcriptions that ended are recorded (the history of this tool); None records nothing.
+        on_history_recorded: Called after something was recorded, so that an open history can show it.
     """
 
-    def __init__(self, on_running_changed=None, on_open_speech_settings=None):
+    def __init__(
+        self, on_running_changed=None, on_open_speech_settings=None, history: LocalHistory | None = None,
+        on_history_recorded=None,
+    ):
         super().__init__()
         self._on_running_changed = on_running_changed
         self._on_open_speech_settings = on_open_speech_settings
+        self._history = history
+        self._on_history_recorded = on_history_recorded
+        # The recording and the transcript of the transcription under way, as they were when it started.
+        self._job: tuple[str, str] | None = None
 
         self._media_path: str | None = None
         self._cancel_event = threading.Event()
@@ -77,6 +95,17 @@ class MediaTab(Adw.Bin):
     def is_running(self) -> bool:
         """Whether a transcription is running."""
         return self._is_running
+
+    def use_history_entry(self, entry) -> bool:
+        """Open the recording of an entry of the history again. Not while a transcription is running."""
+        if self._is_running:
+            self._toast("A transcription is already running \u2014 stop it first")
+            return False
+        if not os.path.isfile(entry.source):
+            self._toast("That recording is no longer there")
+            return False
+        self._set_media(entry.source)
+        return self._media_path == entry.source
 
     def refresh(self) -> None:
         """Re-check the speech engine and model; called after Speech Settings changed."""
@@ -297,6 +326,7 @@ class MediaTab(Adw.Bin):
             self._toast(f"Can\u2019t save to \u201c{folder}\u201d \u2014 choose another output folder")
             return
         app_settings.set(saved_settings.MEDIA_LANGUAGE, request.settings.language or "")
+        self._job = (request.media_path, request.output_path)
         self._cancel_event = threading.Event()
         self._set_running(True)
         self._progress_card.start(os.path.basename(request.media_path))
@@ -334,6 +364,7 @@ class MediaTab(Adw.Bin):
         self._done_page.show_result(result)
         self._set_mode(_MODE_DONE)
         self._toast("Transcription saved ✓")
+        self._record("done", _describe_done(result), (result.output_path,))
         return GLib.SOURCE_REMOVE
 
     def _on_cancelled(self) -> bool:
@@ -341,12 +372,30 @@ class MediaTab(Adw.Bin):
         self._set_mode(_MODE_SELECT)
         if saved_settings.speech_resume_enabled():
             self._toast("Stopped — progress saved, Start continues from here")
+            self._record("stopped", "Stopped \u00b7 can be resumed")
         else:
             self._toast("Stopped")
+            self._record("stopped", "Stopped")
         return GLib.SOURCE_REMOVE
 
     def _on_error(self, message: str) -> bool:
         self._set_running(False)
         self._set_mode(_MODE_SELECT)
+        self._record("error", f"Error: {message}")
         dialogs.show_message_dialog(self.get_root(), "Transcription error", message)
         return GLib.SOURCE_REMOVE
+
+    # --- The history ---
+
+    def _record(self, outcome: str, summary: str, outputs: tuple[str, ...] = ()) -> None:
+        """Keep a line of the history for the transcription that just ended."""
+        job, self._job = self._job, None
+        if job is None or self._history is None or not saved_settings.history_enabled(MEDIA):
+            return
+        media_path, output_path = job
+        self._history.add(
+            new_local_entry(media_path, os.path.dirname(output_path), outputs, outcome, summary),
+            saved_settings.history_keep(MEDIA),
+        )
+        if self._on_history_recorded:
+            self._on_history_recorded()

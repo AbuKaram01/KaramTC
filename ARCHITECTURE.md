@@ -16,8 +16,8 @@ flowchart TD
 ```
 
 `core/`, `providers/` and the engines in `web/core` and `web/telegram`
-import no GTK, so they run in tests and scripts. `config.py` and
-`settings.py` sit under every layer. `web/` is self-contained: its own
+import no GTK, so they run in tests and scripts. `config.py`, `settings.py`,
+`tools.py` and `history_store.py` sit under every layer. `web/` is self-contained: its own
 engine, archiver and front-end (`web/gui`); `ui/` only mounts its tabs.
 
 ## Layout
@@ -27,6 +27,8 @@ src/
 ├── main.py          Entry point: Windows runtime set-up, libadwaita check
 ├── config.py        Constants, application id, per-user folders
 ├── settings.py      settings.json: atomic writes, read-through
+├── tools.py         The five tools (pdf, image, media, articles, telegram) and their labels
+├── history_store.py One JSON history file per tool: atomic writes, newest first
 ├── winsupport.py    Windows start-up: VC++ runtime, GTK runtime, logging
 ├── ui/              Main window, PDF / Image / Audio-Video tabs, dialogs
 ├── core/
@@ -129,7 +131,7 @@ Windows, below a folder named after the application id.
 |------|--------|---------|
 | `settings.json` | config | Preferences |
 | `telegram.json` | config | Telegram API credentials |
-| `history.json` | data | Article and channel job history |
+| `history/<tool>.json` | data | One history per tool: `pdf`, `image`, `media`, `articles`, `telegram` (the old `history.json` is split between Articles and Telegram on first start) |
 | `telegram/` | data | Session and per-channel state |
 | `telegram_channels.json` | data | The channel list |
 | `transcripts/` | data | Transcription journals |

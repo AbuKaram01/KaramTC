@@ -4,7 +4,8 @@
 """The Articles and Telegram tabs inside the main window, and what only they need from it.
 
 The window asks this class for the pages of the two tabs and for their entries in the menu (the settings dialog and
-the history of the jobs that ended), and hands it the choice of tab. The tabs themselves are in ``web.gui.tabs``.
+the history of each tab: Articles and Telegram have a history each), and hands it the choice of tab. The tabs
+themselves are in ``web.gui.tabs``.
 
 They are built the first time the user opens them, not at start-up: the program then starts as fast as before, and
 the Telegram tab does not look at the network for people who never use it. When the packages a tab needs are not
@@ -23,15 +24,17 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gio, Gtk
 
+from tools import ARTICLES, TELEGRAM
+from ui.history_dialog import HistoryDialog, HistoryRow
 from ui.platform_support import windows_support
 from ui.web_missing import ARTICLES_PACKAGES, TELEGRAM_PACKAGES, build_packages_missing_page
-from web.core.history import HistoryEntry, HistoryStore, TelegramHistoryEntry
+from web.core.history import ArticleHistory, HistoryEntry, TelegramHistory, TelegramHistoryEntry
 from web.gui.browser_download import BrowserDownloads
-from web.gui.history_dialog import HistoryDialog
 from web.gui.preferences import PreferencesDialog
+from web.gui.presentation import describe_history_entry
 from web.gui.tabs.base import Host
+from web.gui.telegram_presentation import describe_telegram_entry, telegram_entry_tooltip
 
-ARTICLES, TELEGRAM = "articles", "telegram"
 TAB_IDS = (ARTICLES, TELEGRAM)
 
 # The id of the desktop notification that tells the user a job is finished (a newer one replaces it).
@@ -85,11 +88,36 @@ _SPECS = {
 }
 
 
+def describe_article_job(entry: HistoryEntry) -> HistoryRow:
+    shown = describe_history_entry(entry)
+    return HistoryRow(
+        shown.title, shown.subtitle, shown.icon_name, "\n".join([*entry.urls, entry.output_dir]),
+        again_tooltip="Use these links again",
+    )
+
+
+def describe_channel_run(entry: TelegramHistoryEntry) -> HistoryRow:
+    shown = describe_telegram_entry(entry)
+    # The counts of a run and how it ended do not fit in one line.
+    return HistoryRow(
+        shown.title, shown.subtitle, shown.icon_name, telegram_entry_tooltip(entry), subtitle_lines=2,
+        again_tooltip="Use these settings again",
+    )
+
+
+_HISTORY_TITLES = {ARTICLES: "Articles History", TELEGRAM: "Telegram History"}
+_DESCRIBE = {ARTICLES: describe_article_job, TELEGRAM: describe_channel_run}
+_CLEAR_BODY = {
+    ARTICLES: "The list of finished jobs is removed. The saved articles are not touched.",
+    TELEGRAM: "The list of finished runs is removed. What was saved from the channels is not touched.",
+}
+
+
 class WebTabs:
     """The pages of the Articles and Telegram tabs, built when they are first needed, and what belongs to them.
 
     Attributes:
-        history: The list of the jobs of both tabs that ended.
+        histories: The history of each tab (the jobs of article links; the runs of channels), by tab id.
     """
 
     def __init__(
@@ -109,12 +137,16 @@ class WebTabs:
         self._select_tab = select_tab
         # What the tabs share with the application. A window made without the application (a test) makes its own.
         application = window.get_application()
-        self.history = getattr(application, "history", None) or HistoryStore()
+        histories = getattr(application, "histories", None) or {}
+        self.histories = {
+            ARTICLES: histories.get(ARTICLES) or ArticleHistory(),
+            TELEGRAM: histories.get(TELEGRAM) or TelegramHistory(),
+        }
         self._browser_downloads = getattr(application, "browser_downloads", None) or BrowserDownloads()
         self._tabs: dict[str, object | None] = {tab: None for tab in TAB_IDS}
         self._slots = {tab: Adw.Bin() for tab in TAB_IDS}
         self._settings_dialog = None
-        self._history_dialog = None
+        self._history_dialogs: dict[str, HistoryDialog | None] = {tab: None for tab in TAB_IDS}
 
     # --- The tabs ---
 
@@ -155,7 +187,9 @@ class WebTabs:
             ))
             return None
         host = Host(self._show_toast, self._notify_finished, self._open_folder)
-        built = tab_class(host, history=self.history, on_history_recorded=self._refresh_history_dialog)
+        built = tab_class(
+            host, history=self.histories[tab], on_history_recorded=lambda: self._refresh_history_dialog(tab),
+        )
         self._tabs[tab] = built
         self._slots[tab].set_child(built)
         return built
@@ -190,7 +224,7 @@ class WebTabs:
         """Open the Articles and Telegram Settings; one that is already open stays."""
         if self._settings_dialog is not None:
             return
-        dialog = PreferencesDialog(self._browser_downloads, self.history)
+        dialog = PreferencesDialog(self._browser_downloads, self.histories[ARTICLES], self.histories[TELEGRAM])
         dialog.connect("closed", self._on_settings_closed)
         self._settings_dialog = dialog
         dialog.present(self._window)
@@ -200,21 +234,25 @@ class WebTabs:
         if self.telegram_tab is not None:
             self.telegram_tab.refresh_account()  # the API ID and hash may have changed
 
-    def open_history(self) -> None:
-        """Open the history of the jobs that ended; one that is already open stays."""
-        if self._history_dialog is not None:
+    def open_history(self, tab: str) -> None:
+        """Open the history of this tab (Articles or Telegram); one that is already open stays."""
+        if self._history_dialogs[tab] is not None:
             return
-        dialog = HistoryDialog(self.history, self.use_history_entry, self._open_folder)
-        dialog.connect("closed", lambda _dialog: setattr(self, "_history_dialog", None))
-        self._history_dialog = dialog
+        dialog = HistoryDialog(
+            _HISTORY_TITLES[tab], self.histories[tab], _DESCRIBE[tab], self.use_history_entry, self._open_folder,
+            clear_body=_CLEAR_BODY[tab],
+        )
+        dialog.connect("closed", lambda _dialog: self._history_dialogs.__setitem__(tab, None))
+        self._history_dialogs[tab] = dialog
         dialog.present(self._window)
 
-    def _refresh_history_dialog(self) -> None:
-        if self._history_dialog is not None:
-            self._history_dialog.refresh()
+    def _refresh_history_dialog(self, tab: str) -> None:
+        dialog = self._history_dialogs[tab]
+        if dialog is not None:
+            dialog.refresh()
 
     def use_history_entry(self, entry: HistoryEntry | TelegramHistoryEntry) -> bool:
-        """Put an entry of the history back where it came from, and show that tab.
+        """Put an entry of the history of Articles or Telegram back where it came from, and show that tab.
 
         The links of an article job go back into the Articles tab, a channel into the Telegram tab as one to add
         or edit. Returns False when that could not be done.

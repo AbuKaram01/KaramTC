@@ -52,8 +52,10 @@ to `Documents/Telegram`. Signing in needs an API ID and hash, which
 Telegram gives every user free at <https://my.telegram.org>. **Sign Out**
 removes the session.
 
-Finished article and channel jobs are listed in *Articles and Telegram
-History*, where a job can be run again with the same settings.
+Every tool has its own history, opened from the menu (*PDF History*, *Image
+History*, *Audio/Video History*, *Articles History*, *Telegram History*). A
+finished job can be opened again from it, and an article or channel job can be
+run again with the same settings.
 
 **OCR Settings** (shared by the PDF and Image tabs): engine mode, page
 segmentation mode, custom Tesseract parameters, and in-app download of

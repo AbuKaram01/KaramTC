@@ -20,7 +20,10 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 import settings as app_settings
 from config import APP_NAME
 from providers.tesseract import is_installed
+from tools import ARTICLES, IMAGE, MEDIA, PDF, TELEGRAM, TOOLS
 from ui import dialogs, saved_settings
+from ui.histories import LOCAL_TOOLS, build_histories, clear_body, describe_local_entry, history_title
+from ui.history_dialog import HistoryDialog
 from ui.image_tab import ImageTab
 from ui.install_warning import build_install_warning_page
 from ui.media_tab import MediaTab
@@ -28,11 +31,11 @@ from ui.ocr_settings import present_ocr_settings
 from ui.pdf_tab import PdfTab
 from ui.platform_support import windows_support
 from ui.speech_settings import present_speech_settings
-from ui.web_tabs import ARTICLES, TAB_IDS, TELEGRAM, WebTabs
+from ui.web_tabs import TAB_IDS, WebTabs
 from ui.welcome import WelcomeDialog
 
 # Tab identifiers: names of the pages in the tab stack and values stored as the "last tab" setting.
-_TAB_PDF, _TAB_IMAGE, _TAB_MEDIA = "pdf", "image", "media"
+_TAB_PDF, _TAB_IMAGE, _TAB_MEDIA = PDF, IMAGE, MEDIA
 # (tab id, header icon, header label), in display order. The first tab is the default.
 _TABS = [
     (_TAB_PDF, "x-office-document-symbolic", "PDF"),
@@ -72,7 +75,7 @@ class OcrWindow(Adw.ApplicationWindow):
 
     The tabs are PDF, Image, Audio/Video, Articles and Telegram. On start-up the window restores its saved size,
     maximized state and last tab. It locks the Settings entry points while a job is running and asks for
-    confirmation before quitting in the middle of one.
+    confirmation before quitting in the middle of one. Every tab has a history of its own, opened from the main menu.
     """
 
     def __init__(self, **kwargs):
@@ -80,6 +83,9 @@ class OcrWindow(Adw.ApplicationWindow):
         self.set_title(APP_NAME)
         self._state_save_id = 0
         self._welcome_dialog = None
+        # The history of each tool. A window made without the application (a test) makes its own.
+        self._histories = getattr(self.get_application(), "histories", None) or build_histories()
+        self._history_dialogs: dict[str, HistoryDialog | None] = {tool: None for tool in LOCAL_TOOLS}
         self._web = WebTabs(self, self.show_toast, self._select_tab)
         self.set_default_size(*self._size_that_fits_the_screen(*saved_settings.window_size()))
         self.set_size_request(*saved_settings.WINDOW_MIN_SIZE)
@@ -128,9 +134,14 @@ class OcrWindow(Adw.ApplicationWindow):
         web_settings_action = Gio.SimpleAction.new("web-settings", None)
         web_settings_action.connect("activate", lambda *_: self._web.open_settings())
         self.add_action(web_settings_action)
-        history_action = Gio.SimpleAction.new("history", None)
-        history_action.connect("activate", lambda *_: self._web.open_history())
-        self.add_action(history_action)
+        for tool in TOOLS:
+            history_action = Gio.SimpleAction.new(f"{tool}-history", None)
+            history_action.connect("activate", lambda *_, tool=tool: self._open_history(tool))
+            self.add_action(history_action)
+        # Ctrl+H: the history of the tab that is showing.
+        current_history = Gio.SimpleAction.new("current-history", None)
+        current_history.connect("activate", lambda *_: self._open_history(self._current_tab))
+        self.add_action(current_history)
         welcome_action = Gio.SimpleAction.new("welcome", None)
         welcome_action.connect("activate", self._on_open_welcome)
         self.add_action(welcome_action)
@@ -147,7 +158,8 @@ class OcrWindow(Adw.ApplicationWindow):
         settings_section.append("Articles and Telegram Settings", "win.web-settings")
         menu.append_section(None, settings_section)
         history_section = Gio.Menu()
-        history_section.append("Articles and Telegram History", "win.history")
+        for tool in TOOLS:
+            history_section.append(history_title(tool), f"win.{tool}-history")
         menu.append_section(None, history_section)
         about_section = Gio.Menu()
         about_section.append("Welcome Guide", "win.welcome")
@@ -204,15 +216,18 @@ class OcrWindow(Adw.ApplicationWindow):
         self._pdf_tab = PdfTab(
             on_settings_changed=self._on_ocr_settings_changed,
             on_running_changed=self._update_settings_access,
+            history=self._histories[PDF], on_history_recorded=lambda: self._refresh_history_dialog(PDF),
         )
         self._image_tab = ImageTab(
             on_open_settings=self._on_open_ocr_settings,
             on_busy_changed=self._update_settings_access,
             show_toast=self.show_toast,
+            history=self._histories[IMAGE], on_history_recorded=lambda: self._refresh_history_dialog(IMAGE),
         )
         self._media_tab = MediaTab(
             on_running_changed=self._update_settings_access,
             on_open_speech_settings=self._on_open_speech_settings,
+            history=self._histories[MEDIA], on_history_recorded=lambda: self._refresh_history_dialog(MEDIA),
         )
         self._tab_stack.add_named(self._pdf_tab, _TAB_PDF)
         self._tab_stack.add_named(self._image_tab, _TAB_IMAGE)
@@ -304,6 +319,44 @@ class OcrWindow(Adw.ApplicationWindow):
         if width > 0 and height > 0:
             self._remember(saved_settings.WINDOW_WIDTH, width)
             self._remember(saved_settings.WINDOW_HEIGHT, height)
+
+    # --- The history of each tool ---
+
+    def _open_history(self, tool: str) -> None:
+        """Open the history of one tool over the window; one that is already open stays."""
+        if tool in TAB_IDS:
+            self._web.open_history(tool)
+            return
+        if self._history_dialogs[tool] is not None:
+            return
+        dialog = HistoryDialog(
+            history_title(tool), self._histories[tool], lambda entry: describe_local_entry(tool, entry),
+            lambda entry: self._use_history_entry(tool, entry), self._open_path, on_open_file=self._open_path,
+            clear_body=clear_body(tool),
+        )
+        dialog.connect("closed", lambda _dialog: self._history_dialogs.__setitem__(tool, None))
+        self._history_dialogs[tool] = dialog
+        dialog.present(self)
+
+    def _refresh_history_dialog(self, tool: str) -> None:
+        dialog = self._history_dialogs[tool]
+        if dialog is not None:
+            dialog.refresh()
+
+    def _use_history_entry(self, tool: str, entry) -> bool:
+        """Open the file of an entry of the PDF, Image or Audio/Video history again, and show its tab."""
+        tab = {PDF: self._pdf_tab, IMAGE: self._image_tab, MEDIA: self._media_tab}[tool]
+        if not tab.use_history_entry(entry):
+            return False
+        self._select_tab(tool)
+        return True
+
+    def _open_path(self, path: str) -> None:
+        """Open a file or a folder with the program the system has for it."""
+        try:
+            Gtk.show_uri(self, Gio.File.new_for_path(path).get_uri(), 0)
+        except Exception:  # noqa: BLE001 - a path that is gone, or no program for it: say so, do not crash
+            self.show_toast("Could not open that")
 
     # --- OCR Settings ---
 

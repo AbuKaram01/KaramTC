@@ -84,11 +84,14 @@ def test_the_main_menu_lists_the_welcome_guide_before_about_and_ends_with_quit(r
     model = window._build_main_menu().get_menu_model()
     assert menu_labels(model) == [
         "OCR Settings", "Speech Settings", "Articles and Telegram Settings",
-        "Articles and Telegram History",
+        "PDF History", "Image History", "Audio/Video History", "Articles History", "Telegram History",
         "Welcome Guide", "About", "Quit",
     ]
     assert app.lookup_action("quit") is not None               # The entry does something.
-    for action in ("ocr-settings", "speech-settings", "web-settings", "history", "welcome"):
+    for action in (
+        "ocr-settings", "speech-settings", "web-settings", "welcome", "current-history", "pdf-history",
+        "image-history", "media-history", "articles-history", "telegram-history",
+    ):
         assert window.lookup_action(action) is not None        # Every entry of the window menu does something.
 
 

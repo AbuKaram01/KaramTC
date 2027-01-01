@@ -8,12 +8,12 @@ from collections.abc import Callable
 from gi.repository import Adw, Gtk
 
 
-def confirm_clear_history(parent: Gtk.Widget, on_confirmed: Callable[[], None]) -> None:
-    """Ask before the history is cleared; ``on_confirmed`` runs only when the user agrees."""
-    dialog = Adw.AlertDialog(
-        heading="Clear the history?",
-        body="The list of finished jobs is removed. The saved articles are not touched.",
-    )
+def confirm_clear_history(
+    parent: Gtk.Widget, on_confirmed: Callable[[], None],
+    body: str = "The list of finished jobs is removed. The saved articles are not touched.",
+) -> None:
+    """Ask before a history is cleared; ``on_confirmed`` runs only when the user agrees."""
+    dialog = Adw.AlertDialog(heading="Clear the history?", body=body)
     dialog.add_response("cancel", "Cancel")
     dialog.add_response("clear", "Clear")
     dialog.set_response_appearance("clear", Adw.ResponseAppearance.DESTRUCTIVE)

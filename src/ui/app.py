@@ -16,19 +16,20 @@ from gi.repository import Adw, Gio, Gtk
 
 from config import APP_ID, APP_NAME, TAGLINE, VERSION, WEBSITE
 from providers import tesseract
+from ui.histories import build_histories
 from ui.main_window import OcrWindow
-from web.core.history import HistoryStore
 from web.gui.browser_download import BrowserDownloads
 
 
 class OcrApp(Adw.Application):
     """The Adw.Application of Textrium: opens the main window and handles the global actions.
 
-    It also owns what outlives a single window or dialog in the Articles and Telegram tabs.
+    It also owns what outlives a single window or dialog: the Chromium download of the Articles tab and the history
+    of each of the five tools.
 
     Attributes:
         browser_downloads: The Chromium download, which goes on when the dialog that started it is closed.
-        history: The history of the Articles and Telegram jobs that ended.
+        histories: The history of each tool (by tool id): the jobs that ended.
     """
 
     def __init__(self):
@@ -37,7 +38,7 @@ class OcrApp(Adw.Application):
             flags=Gio.ApplicationFlags.DEFAULT_FLAGS,
         )
         self.browser_downloads = BrowserDownloads()
-        self.history = HistoryStore()
+        self.histories = build_histories()
         self.connect("activate", self._on_activate)
         self.connect("shutdown", self._on_shutdown)
 
@@ -54,7 +55,7 @@ class OcrApp(Adw.Application):
         show_action.connect("activate", lambda *_: self.activate())
         self.add_action(show_action)
         self.set_accels_for_action("win.ocr-settings", ["<primary>comma"])
-        self.set_accels_for_action("win.history", ["<primary>h"])
+        self.set_accels_for_action("win.current-history", ["<primary>h"])
 
     def _on_activate(self, app):
         # Launching the app again (for example by clicking its icon while it is already open) activates this same

@@ -5,8 +5,9 @@
 
 from collections import Counter
 from dataclasses import dataclass
-from datetime import datetime
 from pathlib import Path
+
+from history_store import OUTCOME_ICONS, format_when, job_outcome, outcome_label  # noqa: F401  (offered from here too)
 
 from ..core import ScrapeEvent, ScrapeStatus
 from ..core.history import HistoryEntry
@@ -18,12 +19,7 @@ _ICONS = {
 }
 
 
-_OUTCOME_ICONS = {
-    "done": "object-select-symbolic",
-    "stopped": "media-playback-stop-symbolic",
-    "error": "dialog-warning-symbolic",
-}
-_OUTCOME_LABELS = {"done": "", "stopped": " · Stopped", "error": " · Stopped by an error"}
+_OUTCOME_ICONS = OUTCOME_ICONS
 
 
 @dataclass(frozen=True)
@@ -43,26 +39,6 @@ def summarize(counts: Counter[ScrapeStatus]) -> str:
         f"Skipped {counts[ScrapeStatus.SKIPPED]} · "
         f"Failed {counts[ScrapeStatus.FAILED]}"
     )
-
-
-def job_outcome(cancelled: bool, error: str | None) -> str:
-    """How a job ended, as the history records it: ``done``, ``stopped`` or ``error``."""
-    if error:
-        return "error"
-    return "stopped" if cancelled else "done"
-
-
-def format_when(iso_time: str) -> str:
-    """A time saved in the history (UTC, ISO 8601) as the user's local date and time."""
-    try:
-        return datetime.fromisoformat(iso_time).astimezone().strftime("%Y-%m-%d %H:%M")
-    except ValueError:
-        return iso_time
-
-
-def outcome_label(outcome: str) -> str:
-    """What follows the counts of a job in the history when it did not end well (nothing when it did)."""
-    return _OUTCOME_LABELS.get(outcome, "")
 
 
 def describe_history_entry(entry: HistoryEntry) -> EventRow:

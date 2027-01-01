@@ -11,7 +11,7 @@ from pathlib import Path
 from gi.repository import Adw, Gtk
 
 from ...config import AppConfig, update_saved_config
-from ...core.history import HistoryStore, TelegramHistoryEntry
+from ...core.history import TelegramHistory, TelegramHistoryEntry
 from ...telegram.auth import Account, current_account, sign_out
 from ...telegram import SaveMode
 from ...telegram.batch import BatchJob, JobResult
@@ -51,7 +51,7 @@ class TelegramTab(Adw.Bin):
         host: Host,
         client_factory: Callable[[Credentials], object] = new_client,
         store: ChannelStore | None = None,
-        history: HistoryStore | None = None,
+        history: TelegramHistory | None = None,
         on_history_recorded: Callable[[], None] = lambda: None,
     ):
         super().__init__()

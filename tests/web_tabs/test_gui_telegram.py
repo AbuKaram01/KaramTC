@@ -18,8 +18,9 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from config import APP_ID  # noqa: E402
 from web.config import AppConfig, update_saved_config  # noqa: E402
-from web.core.history import HistoryStore, TelegramHistoryEntry, new_entry, new_telegram_entry  # noqa: E402
-from web.gui.history_dialog import HistoryDialog  # noqa: E402
+from web.core.history import ArticleHistory, TelegramHistory, TelegramHistoryEntry, new_entry, new_telegram_entry  # noqa: E402
+from ui.history_dialog import HistoryDialog, HistoryRow  # noqa: E402
+from web.gui.presentation import describe_history_entry  # noqa: E402
 from web.gui.telegram_presentation import describe_telegram_entry, telegram_entry_tooltip  # noqa: E402
 from web.gui.channel_form import ChannelDialog, ChannelForm  # noqa: E402
 from web.gui.channel_list import ChannelRow  # noqa: E402
@@ -1082,11 +1083,10 @@ def test_the_phone_can_be_changed_after_asking_for_the_code(make_login):
 # --- Preferences ---
 
 def preferences_dialog():
-    from web.core.history import HistoryStore
     from web.gui.browser_download import BrowserDownloads
     from web.gui.preferences import PreferencesDialog
 
-    return PreferencesDialog(BrowserDownloads(), HistoryStore())
+    return PreferencesDialog(BrowserDownloads(), ArticleHistory(), TelegramHistory())
 
 
 def test_valid_credentials_typed_in_preferences_are_saved():
@@ -1230,25 +1230,42 @@ def test_using_a_channels_run_from_the_history_shows_the_telegram_tab_with_the_c
     assert dialog.form.profile().mode is SaveMode.TEXT
 
 
-def test_the_window_gives_the_telegram_tab_the_history_and_tells_the_history_dialog_when_it_grows(make_window):
+def test_the_window_gives_each_web_tab_its_own_history(make_window):
     app, window = make_window()
     window._select_tab(TELEGRAM_TAB)
-    assert window._web.telegram_tab._history is app.history
-    assert window._web.telegram_tab._on_history_recorded == window._web._refresh_history_dialog
+    assert window._web.telegram_tab._history is app.histories[TELEGRAM_TAB]
     window._select_tab(ARTICLES_TAB)
-    assert window._web.articles_tab._history is app.history
+    assert window._web.articles_tab._history is app.histories[ARTICLES_TAB]
+    assert app.histories[TELEGRAM_TAB] is not app.histories[ARTICLES_TAB]
+    assert isinstance(app.histories[TELEGRAM_TAB], TelegramHistory) and isinstance(app.histories[ARTICLES_TAB], ArticleHistory)
 
 
-def test_the_history_menu_entry_opens_the_history_of_the_application_once(make_window):
-    app, window = make_window()
-    window.lookup_action("history").activate(None)
+def test_a_web_tab_tells_its_own_history_dialog_when_it_grows_and_not_the_other(make_window):
+    _app, window = make_window()
+    window._select_tab(TELEGRAM_TAB)
+    window._web.open_history(TELEGRAM_TAB)
+    refreshed = []
+    dialog = window._web._history_dialogs[TELEGRAM_TAB]
+    dialog.refresh = lambda: refreshed.append(TELEGRAM_TAB)
+    window._web._refresh_history_dialog(TELEGRAM_TAB)
+    window._web._refresh_history_dialog(ARTICLES_TAB)          # that one is not open
+    assert refreshed == [TELEGRAM_TAB]
+
+
+@pytest.mark.parametrize("tool, title", [
+    ("articles", "Articles History"), ("telegram", "Telegram History"),
+])
+def test_the_history_menu_entry_of_a_web_tool_opens_its_history_once(make_window, tool, title):
+    _app, window = make_window()
+    window.lookup_action(f"{tool}-history").activate(None)
     assert pump(lambda: isinstance(window.get_visible_dialog(), HistoryDialog))
     dialog = window.get_visible_dialog()
-    window.lookup_action("history").activate(None)
-    assert window._web._history_dialog is dialog                    # the menu does not open a second copy
+    assert dialog.get_title() == title
+    window.lookup_action(f"{tool}-history").activate(None)
+    assert window._web._history_dialogs[tool] is dialog             # the menu does not open a second copy
     pump(timeout=0.7)                                          # a dialog that is still opening ignores close()
     dialog.close()
-    assert pump(lambda: window._web._history_dialog is None)
+    assert pump(lambda: window._web._history_dialogs[tool] is None)
 
 
 def test_the_settings_menu_entry_opens_the_preferences_dialog_once(make_window):
@@ -1440,27 +1457,32 @@ def test_the_mouse_over_a_channels_run_shows_the_channel_how_it_was_set_up_and_i
     ]
 
 
-def test_the_history_shows_channels_and_article_jobs_together_each_with_its_own_wording(tmp_path):
-    store = HistoryStore(tmp_path / "history.json")
-    store.add(new_entry(("https://a.com/1",), "/data/articles", 1, 0, 0, "done"), 10)
-    store.add(entry_of(), 10)
-    used, opened = [], []
-    dialog = HistoryDialog(store, lambda entry: used.append(entry) or True, opened.append)
-    rows = list(dialog._rows)
-    assert [row.get_title() for row in rows] == ["@news_channel", "https://a.com/1"]
-    channel_tips = [button.get_tooltip_text() for button in walk(rows[0], Gtk.Button)]
-    article_tips = [button.get_tooltip_text() for button in walk(rows[1], Gtk.Button)]
+def test_the_two_histories_word_their_rows_each_in_its_own_way(tmp_path):
+    from ui.web_tabs import describe_article_job, describe_channel_run
+
+    articles = ArticleHistory(tmp_path / "articles.json")
+    telegram = TelegramHistory(tmp_path / "telegram.json")
+    articles.add(new_entry(("https://a.com/1",), "/data/articles", 1, 0, 0, "done"), 10)
+    telegram.add(entry_of(), 10)
+    channel_dialog = HistoryDialog("Telegram History", telegram, describe_channel_run, lambda e: True, print)
+    article_dialog = HistoryDialog("Articles History", articles, describe_article_job, lambda e: True, print)
+    [channel_row], [article_row] = channel_dialog._rows, article_dialog._rows
+    assert channel_row.get_title() == "@news_channel" and article_row.get_title() == "https://a.com/1"
+    channel_tips = [button.get_tooltip_text() for button in walk(channel_row, Gtk.Button)]
+    article_tips = [button.get_tooltip_text() for button in walk(article_row, Gtk.Button)]
     assert "Use these settings again" in channel_tips and "Use these links again" in article_tips
-    assert rows[0].get_subtitle_lines() == 2  # the counts and how it ended do not fit in one line
-    assert rows[0].get_tooltip_text().splitlines()[0] == "@news_channel"
+    assert channel_row.get_subtitle_lines() == 2  # the counts and how it ended do not fit in one line
+    assert channel_row.get_tooltip_text().splitlines()[0] == "@news_channel"
 
 
 def test_the_buttons_of_a_channels_row_use_it_again_open_its_folder_and_forget_it(tmp_path):
-    store = HistoryStore(tmp_path / "history.json")
+    from ui.web_tabs import describe_channel_run
+
+    store = TelegramHistory(tmp_path / "telegram.json")
     entry = entry_of()
     store.add(entry, 10)
     used, opened = [], []
-    dialog = HistoryDialog(store, lambda e: used.append(e) or True, opened.append)
+    dialog = HistoryDialog("Telegram History", store, describe_channel_run, lambda e: used.append(e) or True, opened.append)
     [row] = dialog._rows
     by_tip = {button.get_tooltip_text(): button for button in walk(row, Gtk.Button)}
     by_tip["Use these settings again"].emit("clicked")
@@ -1474,7 +1496,7 @@ def test_the_buttons_of_a_channels_row_use_it_again_open_its_folder_and_forget_i
 
 def a_history_tab(make_tab, tmp_path, channels, settings=None, **client_options):
     """A signed-in tab with a history to record in; returns it with the tab, the history and what it was told."""
-    history = HistoryStore(tmp_path / "history.json")
+    history = TelegramHistory(tmp_path / "telegram.json")
     told = []
     sign_in_for_real()
     client = ManyChannelsClient(channels)
@@ -1530,7 +1552,7 @@ def test_a_run_that_was_stopped_is_recorded_as_stopped(make_tab, tmp_path):
     assert [entry.outcome for entry in history.entries()] == ["stopped"]
 
 
-def test_nothing_is_recorded_when_the_user_keeps_no_history_and_the_limit_is_shared(make_tab, tmp_path):
+def test_nothing_is_recorded_when_the_user_keeps_no_history_and_the_limit_is_kept(make_tab, tmp_path):
     update_saved_config(history_enabled=False)
     tab, history, told = a_history_tab(make_tab, tmp_path, two_channels())
     tab._action_button.emit("clicked")
@@ -1538,14 +1560,15 @@ def test_nothing_is_recorded_when_the_user_keeps_no_history_and_the_limit_is_sha
     assert history.entries() == [] and told == []
     update_saved_config(history_enabled=True, history_limit=10)  # the smallest history there can be
     for number in range(10):
-        history.add(new_entry((f"https://a.com/{number}",), "/data/articles", 1, 0, 0, "done"), 10)
+        history.add(new_telegram_entry(f"@old_{number}", "/data/old", "done", (1, 1, 0, 0, 0), {}), 10)
     for channel in tab.channels:
         tab._on_saved(channel.with_(resume=False))  # save it all again: the first run already did what there was
     tab._action_button.emit("clicked")
     assert pump(lambda: not tab.running)
     kept = history.entries()
-    assert len(kept) == 10  # the two channels took the place of the two oldest article jobs
-    assert [isinstance(entry, TelegramHistoryEntry) for entry in kept] == [True, True] + [False] * 8
+    assert len(kept) == 10  # the two channels took the place of the two oldest runs of this tool's own history
+    assert all(isinstance(entry, TelegramHistoryEntry) for entry in kept)
+    assert {entry.channel for entry in kept[:2]} == {"@first_channel", "@second_channel"}
 
 
 def test_a_tab_without_a_history_runs_all_the_same(make_tab, tmp_path):

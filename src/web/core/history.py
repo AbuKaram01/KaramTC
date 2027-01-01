@@ -1,26 +1,31 @@
 # SPDX-FileCopyrightText: 2026 AbuKaram01
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""The history of the jobs that ended: what was asked, where it went and how it ended.
+"""The history of the Articles tool and the history of the Telegram tool: what was asked, where it went and how it
+ended.
 
-A small JSON file in the user's data folder. It is read and written whole (a few hundred short entries at most) and
-written atomically, so a crash never leaves it half-written.
+The two tools have a history each (``history/articles.json`` and ``history/telegram.json`` in the data folder); the
+store itself is ``history_store.JsonHistory``. An entry of the Articles tool is a job of article links; an entry of
+the Telegram tool is the run of one channel.
 
-Two kinds of jobs are kept in the one list, the newest first: a job of article links, and the run of one Telegram
-channel. A Telegram entry carries ``"kind": "telegram"`` in the file; an entry without a kind is an article job, as
-every entry was before Telegram.
+Earlier versions kept both in one ``history.json``: ``migrate_legacy_history()`` splits it into the two files the
+first time the new version starts, and keeps the old file as ``history.json.migrated``.
 """
 
 import json
 import os
-import uuid
 from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
 from pathlib import Path
+
+from history_store import (  # noqa: F401  (OUTCOMES is part of what this module offers)
+    DEFAULT_HISTORY_LIMIT, MAX_HISTORY_LIMIT, MIN_HISTORY_LIMIT, OUTCOMES, JsonHistory, new_id, now_utc,
+)
 
 from .paths import data_dir
 
-OUTCOMES = ("done", "stopped", "error")
+ARTICLES_FILE_NAME = "articles.json"
+TELEGRAM_FILE_NAME = "telegram.json"
+LEGACY_FILE_NAME = "history.json"
 
 
 @dataclass(frozen=True)
@@ -58,8 +63,8 @@ def new_entry(
 ) -> HistoryEntry:
     """An entry for a job that ended just now."""
     return HistoryEntry(
-        id=uuid.uuid4().hex[:12],
-        started_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        id=new_id(),
+        started_at=now_utc(),
         urls=tuple(urls), output_dir=output_dir, saved=saved, skipped=skipped, failed=failed, outcome=outcome,
     )
 
@@ -70,63 +75,44 @@ def new_telegram_entry(
     """An entry for a channel whose run ended just now. ``counts``: messages, texts, files, skipped, failed."""
     messages, texts, files, skipped, failed = counts
     return TelegramHistoryEntry(
-        id=uuid.uuid4().hex[:12],
-        started_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        id=new_id(),
+        started_at=now_utc(),
         channel=channel, output_dir=output_dir, outcome=outcome, messages=messages, texts=texts, files=files,
         skipped=skipped, failed=failed, settings=dict(settings),
     )
 
 
-class HistoryStore:
+def history_folder() -> Path:
+    """The folder that holds the history of every tool (the Articles and Telegram ones are in it too)."""
+    return data_dir() / "history"
+
+
+class ArticleHistory(JsonHistory[HistoryEntry]):
+    """The history of the Articles tool: the jobs of article links that ended."""
+
     def __init__(self, path: Path | None = None):
-        self._path = path or data_dir() / "history.json"
-
-    def entries(self) -> list[HistoryEntry | TelegramHistoryEntry]:
-        """Every entry, the newest first. A damaged file is set aside and gives an empty history."""
-        try:
-            data = json.loads(self._path.read_text(encoding="utf-8"))
-            if not isinstance(data, list):
-                raise ValueError("not a list")
-        except FileNotFoundError:
-            return []
-        except (OSError, ValueError):
-            self._set_aside()
-            return []
-        found = [entry for entry in map(_entry_from, data) if entry is not None]
-        return sorted(found, key=lambda entry: entry.started_at, reverse=True)
-
-    def add(self, entry: HistoryEntry | TelegramHistoryEntry, keep: int) -> None:
-        """Add an entry and drop the oldest ones beyond ``keep``."""
-        kept = [entry, *self.entries()][:keep]
-        self._write(kept)
-
-    def delete(self, entry_id: str) -> None:
-        self._write([entry for entry in self.entries() if entry.id != entry_id])
-
-    def clear(self) -> None:
-        self._write([])
-
-    def _write(self, entries: list[HistoryEntry | TelegramHistoryEntry]) -> None:
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self._path.with_name(self._path.name + ".tmp")
-        saved = json.dumps([_saved(entry) for entry in entries], indent=2, ensure_ascii=False)
-        temporary.write_text(saved, encoding="utf-8")
-        os.replace(temporary, self._path)
-
-    def _set_aside(self) -> None:
-        try:
-            os.replace(self._path, self._path.with_name(self._path.name + ".broken"))
-        except OSError:
-            pass
+        super().__init__(path or history_folder() / ARTICLES_FILE_NAME, _article_from, asdict)
 
 
-def _saved(entry: HistoryEntry | TelegramHistoryEntry) -> dict:
-    if isinstance(entry, TelegramHistoryEntry):
-        return {"kind": "telegram", **asdict(entry)}
+class TelegramHistory(JsonHistory[TelegramHistoryEntry]):
+    """The history of the Telegram tool: the runs of channels that ended."""
+
+    def __init__(self, path: Path | None = None):
+        super().__init__(path or history_folder() / TELEGRAM_FILE_NAME, _telegram_from, _telegram_saved)
+
+
+def _telegram_saved(entry: TelegramHistoryEntry) -> dict:
     return asdict(entry)
 
 
-def _telegram_entry_from(data: dict) -> TelegramHistoryEntry | None:
+def _telegram_from(data) -> TelegramHistoryEntry | None:
+    """An entry of the Telegram tool from its saved form, or None when it is not one (a hand-edited file).
+
+    A ``kind`` of ``"telegram"`` was written by the versions that kept both tools in one file; it is accepted and
+    dropped. Any other ``kind`` is not a channel.
+    """
+    if not isinstance(data, dict) or data.get("kind", "telegram") != "telegram":
+        return None
     fields = {name: value for name, value in data.items() if name != "kind"}
     try:
         entry = TelegramHistoryEntry(**fields)
@@ -143,16 +129,15 @@ def _telegram_entry_from(data: dict) -> TelegramHistoryEntry | None:
     return entry if valid else None
 
 
-def _entry_from(data) -> HistoryEntry | TelegramHistoryEntry | None:
-    """An entry from its saved form, or None when it is not one (a hand-edited file).
+def _article_from(data) -> HistoryEntry | None:
+    """An entry of the Articles tool from its saved form, or None when it is not one (a hand-edited file, or a
+    channel from the file of the versions that kept both tools together).
 
     An entry saved by an older version has one ``url`` and a ``kind`` that no longer exists: it is read as a job
     of that one link.
     """
-    if not isinstance(data, dict):
+    if not isinstance(data, dict) or data.get("kind") == "telegram":
         return None
-    if data.get("kind") == "telegram":
-        return _telegram_entry_from(data)
     data = dict(data)
     if "url" in data:
         data["urls"] = [data.pop("url")]
@@ -171,3 +156,49 @@ def _entry_from(data) -> HistoryEntry | TelegramHistoryEntry | None:
         isinstance(count, int) and not isinstance(count, bool) for count in counts
     )
     return entry if valid else None
+
+
+# --- From the one history of earlier versions to one for each tool ---
+
+
+def migrate_legacy_history(folder: Path | None = None) -> bool:
+    """Split the ``history.json`` of earlier versions (Articles and Telegram together) into the two histories.
+
+    Nothing is lost and nothing is added twice: an entry that is already in the new file (same id) is left as it
+    is. The old file is kept, renamed to ``history.json.migrated``; one that cannot be read is set aside as
+    ``history.json.broken``, as a damaged history always is.
+
+    Args:
+        folder: The data folder that holds ``history.json`` (the history folder is inside it). Tests pass their own.
+
+    Returns:
+        Whether there was an old file to migrate.
+    """
+    folder = Path(folder) if folder is not None else data_dir()
+    legacy = folder / LEGACY_FILE_NAME
+    if not legacy.is_file():
+        return False
+    try:
+        raw = json.loads(legacy.read_text(encoding="utf-8"))
+        if not isinstance(raw, list):
+            raise ValueError("not a list")
+    except (OSError, ValueError):
+        try:
+            os.replace(legacy, legacy.with_name(LEGACY_FILE_NAME + ".broken"))
+        except OSError:
+            pass
+        return True
+    target = folder / "history"
+    for history, parse in (
+        (ArticleHistory(target / ARTICLES_FILE_NAME), _article_from),
+        (TelegramHistory(target / TELEGRAM_FILE_NAME), _telegram_from),
+    ):
+        moved = [entry for entry in map(parse, raw) if entry is not None]
+        known = {entry.id for entry in history.entries()}
+        for entry in sorted((e for e in moved if e.id not in known), key=lambda e: e.started_at):
+            history.add(entry, MAX_HISTORY_LIMIT)  # the limit of the user applies when the next job is recorded
+    try:
+        os.replace(legacy, legacy.with_name(LEGACY_FILE_NAME + ".migrated"))
+    except OSError:
+        pass
+    return True

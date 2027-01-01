@@ -19,7 +19,9 @@ from gi.repository import Gio, GLib, Gtk
 
 import settings as app_settings
 from config import PDF_SUPPORTED_EXT, PROVIDER_TESSERACT, SUPPORTED_EXT, SUPPORTED_MIME
+from history_store import LocalHistory, new_local_entry
 from providers.registry import run_ocr
+from tools import IMAGE
 from ui import dialogs, file_dialogs, saved_settings
 from ui.image_tab.form import ImageForm
 from ui.image_tab.preview import build_preview_texture
@@ -31,6 +33,15 @@ _BUSY_MESSAGE = "An extraction is already running \u2014 wait for it to finish"
 _NOT_LOCAL_MESSAGE = "Only local files are supported"
 
 
+def _describe_result(result) -> str:
+    """The line of the history for an image whose text was read: how much, and how sure the engine was."""
+    words = len(result.text.split())
+    line = f"{words} word" + ("" if words == 1 else "s")
+    if result.confidence is not None:
+        line += f" \u00b7 confidence {result.confidence:.0f}%"
+    return line
+
+
 class ImageTab(Gtk.Stack):
     """The Image tab: choose one image, run OCR on it, then copy or save the text.
 
@@ -39,12 +50,23 @@ class ImageTab(Gtk.Stack):
         on_busy_changed: Called whenever an extraction starts or ends, so that the window can lock OCR Settings
             meanwhile.
         show_toast: Shows a short message (the window owns the toast overlay).
+        history: Where the images that were recognised are recorded (the history of this tool); None records nothing.
+        on_history_recorded: Called after the history changed, so that an open history can show it.
     """
 
-    def __init__(self, on_open_settings, on_busy_changed, show_toast):
+    def __init__(
+        self, on_open_settings, on_busy_changed, show_toast, history: LocalHistory | None = None,
+        on_history_recorded=None,
+    ):
         super().__init__()
         self._on_busy_changed = on_busy_changed
         self._show_toast = show_toast
+        self._history = history
+        self._on_history_recorded = on_history_recorded
+        # The image the extraction under way is for, and the line of the history of the result on show (what the
+        # user saves from it is added to that line).
+        self._job_image: str | None = None
+        self._entry_id: str | None = None
         self._image_path: str | None = None
         self._searchable_pdf: bytes | None = None
         self._extracting = False
@@ -75,6 +97,17 @@ class ImageTab(Gtk.Stack):
         """Re-read the available languages, after OCR Settings changed them."""
         self._form.language.refresh()
         self._update_extract_button()
+
+    def use_history_entry(self, entry) -> bool:
+        """Open the image of an entry of the history again. Not while an extraction is running."""
+        if self._extracting:
+            self._show_toast(_BUSY_MESSAGE)
+            return False
+        if not os.path.isfile(entry.source):
+            self._show_toast("That image is no longer there")
+            return False
+        self._set_image(entry.source)
+        return True
 
     # --- Choosing an image ---
 
@@ -111,12 +144,14 @@ class ImageTab(Gtk.Stack):
     def _reset(self) -> None:
         self._image_path = None
         self._searchable_pdf = None
+        self._entry_id = None
         self._form.clear()
         self.set_visible_child_name(_FORM)
 
     def _set_image(self, path: str) -> None:
         self._image_path = path
         self._searchable_pdf = None
+        self._entry_id = None
         try:
             preview = build_preview_texture(path)
         except Exception:
@@ -145,6 +180,8 @@ class ImageTab(Gtk.Stack):
         if not self._image_path or not self._form.language.has_languages or self._extracting:
             return
         self._extracting = True
+        self._job_image = self._image_path
+        self._entry_id = None
         self._on_busy_changed()
         self._form.set_extract_enabled(False)
         self._form.show_progress(True)
@@ -179,13 +216,39 @@ class ImageTab(Gtk.Stack):
 
         if error:
             dialogs.show_error_dialog(self.get_root(), error)
+            self._record("error", f"Error: {error}")
         elif not result or not result.text:
             self._show_toast("No text found in the image")
+            self._record("done", "No text found")
         else:
             self._searchable_pdf = result.pdf_bytes
             self._result.show_result(result.text, bool(result.pdf_bytes), result.confidence)
             self.set_visible_child_name(_RESULT)
+            self._record("done", _describe_result(result))
         return GLib.SOURCE_REMOVE
+
+    # --- The history ---
+
+    def _record(self, outcome: str, summary: str) -> None:
+        """Keep a line of the history for the image that was just recognised."""
+        image, self._job_image = self._job_image, None
+        if image is None or self._history is None or not saved_settings.history_enabled(IMAGE):
+            return
+        entry = new_local_entry(image, os.path.dirname(os.path.abspath(image)), (), outcome, summary)
+        self._history.add(entry, saved_settings.history_keep(IMAGE))
+        self._entry_id = entry.id
+        self._changed_history()
+
+    def _remember_saved_file(self, path: str) -> None:
+        """Add a file the user saved to the line of the history of the result on show, so that it can be opened."""
+        if self._history is None or self._entry_id is None:
+            return
+        if self._history.update(self._entry_id, lambda entry: entry.with_output(path)):
+            self._changed_history()
+
+    def _changed_history(self) -> None:
+        if self._on_history_recorded:
+            self._on_history_recorded()
 
     # --- Copy / save ---
 
@@ -206,7 +269,8 @@ class ImageTab(Gtk.Stack):
         )
 
     def _write_text(self, path: str) -> None:
-        self._write_file(path, "w", self._result.text, "File saved successfully \u2713", encoding="utf-8")
+        if self._write_file(path, "w", self._result.text, "File saved successfully \u2713", encoding="utf-8"):
+            self._remember_saved_file(path)
 
     def _on_save_pdf(self, *_) -> None:
         if not self._searchable_pdf:
@@ -218,13 +282,18 @@ class ImageTab(Gtk.Stack):
         )
 
     def _write_pdf(self, path: str) -> None:
-        self._write_file(path, "wb", self._searchable_pdf, "Searchable PDF saved \u2713")
+        if self._write_file(path, "wb", self._searchable_pdf, "Searchable PDF saved \u2713"):
+            self._remember_saved_file(path)
 
-    def _write_file(self, path: str, mode: str, content, success_message: str, encoding: str | None = None) -> None:
+    def _write_file(
+        self, path: str, mode: str, content, success_message: str, encoding: str | None = None,
+    ) -> bool:
+        """Write the file and say so. Returns whether it was written."""
         try:
             with open(path, mode, encoding=encoding) as output_file:
                 output_file.write(content)
         except OSError as exc:
             dialogs.show_error_dialog(self.get_root(), str(exc))
-            return
+            return False
         self._show_toast(success_message)
+        return True

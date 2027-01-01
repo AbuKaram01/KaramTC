@@ -21,6 +21,8 @@ from gi.repository import Adw, Gio, GLib, Gtk
 import settings as app_settings
 from config import PDF_SUPPORTED_EXT
 from core.book import BookRequest, CancelledError, find_saved_job, pdf_page_count, run_book_extraction
+from history_store import LocalHistory, new_local_entry
+from tools import PDF
 from ui import dialogs, file_dialogs, saved_settings
 from ui.language_selector import LanguageSelector
 from ui.ocr_settings import present_ocr_settings
@@ -40,6 +42,16 @@ _START_LABEL = "Start extraction"
 _RESTART_LABEL = "Start over"
 
 
+def _describe_done(result) -> str:
+    """The line of the history for an extraction that finished."""
+    parts = [f"{result.total_pages} pages"]
+    if result.ocr_pages:
+        parts.append(f"{result.ocr_pages} via OCR")
+    if result.failed_pages:
+        parts.append(f"{len(result.failed_pages)} unreadable")
+    return " \u00b7 ".join(parts)
+
+
 class PdfTab(Adw.Bin):
     """Embeddable PDF-extraction tab.
 
@@ -51,12 +63,21 @@ class PdfTab(Adw.Bin):
             refreshed.
         on_running_changed: Called whenever an extraction starts or ends, so that the parent window can lock OCR
             Settings while one runs.
+        history: Where the extractions that ended are recorded (the history of this tool); None records nothing.
+        on_history_recorded: Called after something was recorded, so that an open history can show it.
     """
 
-    def __init__(self, on_settings_changed=None, on_running_changed=None):
+    def __init__(
+        self, on_settings_changed=None, on_running_changed=None, history: LocalHistory | None = None,
+        on_history_recorded=None,
+    ):
         super().__init__()
         self._on_settings_changed = on_settings_changed
         self._on_running_changed = on_running_changed
+        self._history = history
+        self._on_history_recorded = on_history_recorded
+        # The PDF and the output folder of the extraction under way, as they were when it started.
+        self._job: tuple[str, str] | None = None
 
         self._pdf_path: str | None = None
         self._output_dir: str | None = None
@@ -86,6 +107,20 @@ class PdfTab(Adw.Bin):
     def refresh_languages(self) -> None:
         """Reload the language list; called after OCR Settings changes the source or downloads/deletes a language."""
         self._language.refresh()
+
+    def use_history_entry(self, entry) -> bool:
+        """Open the PDF of an entry of the history again (an interrupted extraction of it offers to resume).
+
+        Not while an extraction is running. Returns whether it was opened.
+        """
+        if self._is_running:
+            self._toast("An extraction is already running \u2014 stop it first")
+            return False
+        if not os.path.isfile(entry.source):
+            self._toast("That PDF is no longer there")
+            return False
+        self._set_pdf(entry.source)
+        return True
 
     # --- Layout ---
 
@@ -421,6 +456,7 @@ class PdfTab(Adw.Bin):
         request = job_setup.build_request(
             self._pdf_path, output_dir, self._language.selected_code(), self._options, self._excluded_pages,
         )
+        self._job = (self._pdf_path, output_dir)
         app_settings.set(saved_settings.LAST_OCR_LANG, request.settings.lang)
         # A fresh event per run, so that a Stop pressed during an earlier run cannot cancel this one.
         self._cancel_event = threading.Event()
@@ -445,6 +481,31 @@ class PdfTab(Adw.Bin):
         self._cancel_event.set()
         self._progress_card.show_stopping()
 
+    # --- The history ---
+
+    def _can_be_resumed(self) -> str:
+        """The end of the line of the history of an extraction that did not finish: it left progress to go on from."""
+        return " \u00b7 can be resumed" if self._resume_data is not None else ""
+
+    def _describe_stopped(self) -> str:
+        """The line of the history for an extraction the user stopped: how far it got."""
+        data = self._resume_data
+        total = (data.get("total_pages") or self._page_count or 0) if data else 0
+        where = f" at page {data.get('completed_pages', 0)} of {total}" if data and total else ""
+        return f"Stopped{where}{self._can_be_resumed()}"
+
+    def _record(self, outcome: str, summary: str, outputs: tuple[str, ...] = ()) -> None:
+        """Keep a line of the history for the extraction that just ended."""
+        job, self._job = self._job, None
+        if job is None or self._history is None or not saved_settings.history_enabled(PDF):
+            return
+        pdf_path, output_dir = job
+        self._history.add(
+            new_local_entry(pdf_path, output_dir, outputs, outcome, summary), saved_settings.history_keep(PDF),
+        )
+        if self._on_history_recorded:
+            self._on_history_recorded()
+
     # --- Progress and completion (called on the main thread) ---
 
     def _progress_cb(self, kind: str, *args) -> None:
@@ -462,6 +523,8 @@ class PdfTab(Adw.Bin):
         self._done_page.show_result(result, output_dir)
         self._set_mode(_MODE_DONE)
         self._toast("Book extracted successfully ✓")
+        outputs = tuple(path for path in (result.txt_path, result.pdf_path) if path)
+        self._record("done", _describe_done(result), outputs)
         return GLib.SOURCE_REMOVE
 
     def _on_book_cancelled(self) -> bool:
@@ -469,12 +532,14 @@ class PdfTab(Adw.Bin):
         self._check_resume()
         self._set_mode(_MODE_SELECT)
         self._toast("Stopped — progress saved, you can resume at any time")
+        self._record("stopped", self._describe_stopped())
         return GLib.SOURCE_REMOVE
 
     def _on_book_error(self, message: str) -> bool:
         self._set_running(False)
         self._check_resume()
         self._set_mode(_MODE_SELECT)
+        self._record("error", f"Error: {message}{self._can_be_resumed()}")
         # Only promise a Resume if there really is a saved job: failures before the first page (unreadable PDF, no
         # usable text, folder not writable, ...) leave nothing to resume.
         suffix = "\n\nProgress was saved — press Resume to try again." if self._resume_data is not None else ""

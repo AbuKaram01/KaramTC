@@ -9,7 +9,7 @@ from gi.repository import Adw, Gtk
 
 from ...config import AppConfig
 from ...core import ScrapeStatus
-from ...core.history import HistoryEntry, HistoryStore, new_entry
+from ...core.history import ArticleHistory, HistoryEntry, new_entry
 from ..form import LinkForm
 from ..presentation import finish_headline, finish_notification, job_outcome
 from ..request import ScrapeRequest
@@ -21,7 +21,7 @@ from .base import Host, show_start, show_stop, tab_page
 class ArticlesTab(Adw.Bin):
     """Saves the articles whose links the user adds. ``on_history_recorded`` is told when a job was recorded."""
 
-    def __init__(self, host: Host, history: HistoryStore, on_history_recorded):
+    def __init__(self, host: Host, history: ArticleHistory, on_history_recorded):
         super().__init__()
         self._host = host
         self._history = history

@@ -14,6 +14,7 @@ from core.media import DEVICE_AUTO, DEVICES, MODEL_SOURCES, SOURCE_CUSTOM, SOURC
 from core.media import model_store
 from core.media.hardware import default_cpu_threads
 from core.media.model_location import ModelStatus, model_status
+from history_store import DEFAULT_HISTORY_LIMIT, clamp_limit
 from providers import tessdata_manager
 from providers.engine_settings import EDGES_VARIABLE, SYSTEM_LANG_SOURCE, OcrEngineSettings
 from providers.ocr_types import DEFAULT_OEM, DEFAULT_PSM, TESSERACT_TOGGLE_VARIABLES, OcrOptions
@@ -197,3 +198,13 @@ def window_size() -> tuple[int, int]:
 def window_maximized() -> bool:
     """Return whether the window was maximized the last time its state was saved."""
     return bool(app_settings.get(WINDOW_MAXIMIZED, False))
+
+
+def history_enabled(tool: str) -> bool:
+    """Whether the tool keeps a history of the jobs that ended (on unless the user turned it off)."""
+    return bool(app_settings.get(f"{tool}_history_enabled", True))
+
+
+def history_keep(tool: str) -> int:
+    """How many jobs the history of the tool keeps: the saved limit, kept within the allowed range."""
+    return clamp_limit(app_settings.get(f"{tool}_history_limit", DEFAULT_HISTORY_LIMIT))

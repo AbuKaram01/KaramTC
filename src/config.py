@@ -67,6 +67,17 @@ def fallback_base_dir(kind: str) -> str:
     return os.path.join(home, ".config")
 
 
+# --- The histories ---
+def history_dir() -> str:
+    """Return the folder that holds the history of each tool: ``<data folder>/<application id>/history``.
+
+    An explicit XDG_DATA_HOME wins, as it does for the Articles and Telegram files (``web.core.paths``), which keep
+    their data in the same folder.
+    """
+    base = os.environ.get("XDG_DATA_HOME") or fallback_base_dir("data")
+    return os.path.join(base, APP_ID, "history")
+
+
 # --- Downloaded data ---
 def user_data_dir() -> str:
     """Return the folder for data the app downloads or generates, below the XDG data directory.

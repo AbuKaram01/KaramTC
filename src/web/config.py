@@ -14,15 +14,12 @@ Not to be mixed up with ``web.core.config.ScraperConfig``: that is what the engi
 from dataclasses import asdict, dataclass
 
 import settings
+from history_store import DEFAULT_HISTORY_LIMIT, MAX_HISTORY_LIMIT, MIN_HISTORY_LIMIT  # noqa: F401  (offered from here)
 
 from .core.config import ScraperConfig
 
 # What every key of these settings starts with in the settings file.
 _KEY_PREFIX = "web_"
-
-DEFAULT_HISTORY_LIMIT = 200
-MIN_HISTORY_LIMIT = 10
-MAX_HISTORY_LIMIT = 10_000
 
 
 @dataclass

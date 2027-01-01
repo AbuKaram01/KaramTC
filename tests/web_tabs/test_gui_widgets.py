@@ -11,11 +11,12 @@ import web.gui  # noqa: F401,E402  (pins the GTK versions)
 from gi.repository import Adw, Gdk, Gtk  # noqa: E402
 
 from web.config import AppConfig  # noqa: E402
-from web.core.history import HistoryStore, new_entry  # noqa: E402
+from web.core.history import ArticleHistory, TelegramHistory, new_entry  # noqa: E402
 from web.gui import browser_download  # noqa: E402
 from web.gui.browser_download import BrowserDownloads, BrowserRow  # noqa: E402
 from web.gui.form import LinkForm  # noqa: E402
-from web.gui.history_dialog import HistoryDialog  # noqa: E402
+from ui.history_dialog import HistoryDialog, HistoryRow  # noqa: E402
+from web.gui.presentation import describe_history_entry  # noqa: E402
 from web.gui.preferences import PreferencesDialog  # noqa: E402
 
 if Gdk.Display.get_default() is None:
@@ -48,7 +49,7 @@ def row_titled(dialog, kind, title):
 
 
 def preferences():
-    return PreferencesDialog(BrowserDownloads(), HistoryStore())
+    return PreferencesDialog(BrowserDownloads(), ArticleHistory(), TelegramHistory())
 
 
 # --- the form ---
@@ -246,31 +247,62 @@ def test_the_browser_row_says_whether_chromium_is_there(monkeypatch, ready, word
 
 # --- the history ---
 
+def article_row(entry):
+    shown = describe_history_entry(entry)
+    return HistoryRow(
+        shown.title, shown.subtitle, shown.icon_name, "\n".join([*entry.urls, entry.output_dir]),
+        again_tooltip="Use these links again",
+    )
+
+
+def history_dialog(history, on_use=lambda entry: True, on_folder=lambda folder: None, **more):
+    return HistoryDialog("Articles History", history, article_row, on_use, on_folder, **more)
+
+
 def test_the_history_lists_jobs_and_lets_one_be_forgotten(tmp_path):
-    history = HistoryStore(tmp_path / "history.json")
+    history = ArticleHistory(tmp_path / "articles.json")
     keep = new_entry(("https://keep.com/",), "/x", 1, 0, 0, "done")
     drop = new_entry(("https://drop.com/1", "https://drop.com/2"), "/y", 2, 0, 0, "done")
     history.add(keep, 10)
     history.add(drop, 10)
-    dialog = HistoryDialog(history, lambda entry: True, lambda folder: None)
+    dialog = history_dialog(history)
     assert len(dialog._rows) == 2
     dialog._forget(drop)
     assert [e.urls for e in history.entries()] == [("https://keep.com/",)] and len(dialog._rows) == 1
 
 
 def test_an_empty_history_shows_the_empty_page(tmp_path):
-    dialog = HistoryDialog(HistoryStore(tmp_path / "history.json"), lambda entry: True, lambda folder: None)
+    dialog = history_dialog(ArticleHistory(tmp_path / "articles.json"))
     assert dialog._stack.get_visible_child_name() == "empty" and not dialog._clear_button.get_sensitive()
 
 
 def test_using_an_entry_again_hands_it_to_the_window(tmp_path):
-    history = HistoryStore(tmp_path / "history.json")
+    history = ArticleHistory(tmp_path / "articles.json")
     entry = new_entry(("https://again.com/1", "https://again.com/2"), "/z", 1, 0, 0, "done")
     history.add(entry, 10)
     handed = []
-    dialog = HistoryDialog(history, lambda picked: handed.append(picked) or False, lambda folder: None)
+    dialog = history_dialog(history, lambda picked: handed.append(picked) or False)
     dialog._use(entry)
     assert handed == [entry]
+
+
+def test_the_dialog_has_the_title_it_was_given(tmp_path):
+    dialog = HistoryDialog("PDF History", ArticleHistory(tmp_path / "a.json"), article_row, lambda e: True, print)
+    assert dialog.get_title() == "PDF History"
+
+
+def test_a_row_with_a_result_file_can_open_it_and_a_row_without_one_cannot(tmp_path):
+    history = ArticleHistory(tmp_path / "articles.json")
+    history.add(new_entry(("https://a.com/",), "/x", 1, 0, 0, "done"), 10)
+    opened = []
+    with_file = lambda entry: HistoryRow("a", "b", "object-select-symbolic", open_file="/out/a.txt")  # noqa: E731
+    without = lambda entry: HistoryRow("a", "b", "object-select-symbolic")  # noqa: E731
+    dialog = HistoryDialog("H", history, with_file, lambda e: True, print, on_open_file=opened.append)
+    tips = {button.get_tooltip_text(): button for button in walk(dialog._rows[0], Gtk.Button)}
+    tips["Open the result"].emit("clicked")
+    assert opened == ["/out/a.txt"]
+    plain = HistoryDialog("H", history, without, lambda e: True, print, on_open_file=opened.append)
+    assert "Open the result" not in {button.get_tooltip_text() for button in walk(plain._rows[0], Gtk.Button)}
 
 
 def test_gtk_is_really_loaded_with_the_versions_the_project_needs():

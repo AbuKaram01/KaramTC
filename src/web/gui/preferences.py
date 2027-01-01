@@ -9,7 +9,7 @@ Every change is saved to the settings file immediately, so the dialog has no "Ap
 from gi.repository import Adw
 
 from ..config import MAX_HISTORY_LIMIT, MIN_HISTORY_LIMIT, AppConfig, update_saved_config
-from ..core.history import HistoryStore
+from ..core.history import ArticleHistory, TelegramHistory
 from ..telegram.credentials import Credentials, clear_credentials, load_credentials, save_credentials
 from .browser_download import BrowserDownloads, BrowserRow
 from .widgets import confirm_clear_history
@@ -42,12 +42,16 @@ class PreferencesDialog(Adw.PreferencesDialog):
 
     Args:
         downloads: The application's browser download manager, so a download goes on when this dialog is closed.
-        history: The history of finished jobs (for the "Clear history" button).
+        articles_history: The history of the Articles tool (for its "Clear" button).
+        telegram_history: The history of the Telegram tool (for its "Clear" button).
     """
 
-    def __init__(self, downloads: BrowserDownloads, history: HistoryStore) -> None:
+    def __init__(
+        self, downloads: BrowserDownloads, articles_history: ArticleHistory, telegram_history: TelegramHistory,
+    ) -> None:
         super().__init__(title="Articles and Telegram Settings", search_enabled=False)
-        self._history = history
+        self._articles_history = articles_history
+        self._telegram_history = telegram_history
         config = AppConfig.load()
 
         page = Adw.PreferencesPage()
@@ -133,7 +137,9 @@ class PreferencesDialog(Adw.PreferencesDialog):
 
     def _history_group(self, config: AppConfig) -> Adw.PreferencesGroup:
         group = Adw.PreferencesGroup(
-            title="History", description="The jobs that ended, in Menu > Articles and Telegram History.",
+            title="History",
+            description="Each tool keeps its own list of the jobs that ended: Menu > Articles History and "
+                        "Menu > Telegram History.",
         )
         group.add(_switch_row(
             "Keep a history of finished jobs", "Lets you run a job again, or open its folder",
@@ -143,16 +149,25 @@ class PreferencesDialog(Adw.PreferencesDialog):
             "Jobs to keep", "The oldest are removed first",
             config.history_keep, (MIN_HISTORY_LIMIT, MAX_HISTORY_LIMIT, 10), "history_limit",
         ))
-        clear = Adw.ActionRow(title="Clear the history", subtitle="Removes the list only, never the saved articles",
-                              activatable=True)
-        clear.connect("activated", lambda _row: confirm_clear_history(self, self._clear_history))
-        group.add(clear)
+        for title, history, done, body in (
+            ("Clear the Articles history", self._articles_history, "Articles history cleared.",
+             "The list of finished jobs is removed. The saved articles are not touched."),
+            ("Clear the Telegram history", self._telegram_history, "Telegram history cleared.",
+             "The list of finished runs is removed. What was saved from the channels is not touched."),
+        ):
+            clear = Adw.ActionRow(title=title, subtitle="Removes the list only, never what was saved", activatable=True)
+            clear.connect(
+                "activated", lambda _row, history=history, done=done, body=body: confirm_clear_history(
+                    self, lambda: self._clear_history(history, done), body,
+                ),
+            )
+            group.add(clear)
         return group
 
     def add_toast_text(self, message: str) -> None:
         """Show a short message at the bottom of the dialog."""
         self.add_toast(Adw.Toast(title=message))
 
-    def _clear_history(self) -> None:
-        self._history.clear()
-        self.add_toast_text("History cleared.")
+    def _clear_history(self, history, done: str) -> None:
+        history.clear()
+        self.add_toast_text(done)
