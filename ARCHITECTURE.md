@@ -113,9 +113,10 @@ continue, or restart only the part whose settings changed.
   settings it started with.
 * **Atomic writes.** Temporary file, then `os.replace`. Downloads use
   `.part` files. A damaged JSON file is set aside.
-* **One provider contract.** The UI builds `OcrOptions` from one saved
-  OCR Settings object, so both tabs behave identically, and another OCR
-  engine needs no UI change.
+* **One provider contract.** The UI builds `OcrOptions` from the saved OCR
+  choices of a tool (`pdf_ocr_*`, `image_ocr_*`; a tool that never chose
+  reads the older shared `ocr_*` name), so another OCR engine needs no UI
+  change. The language data on disk is the only thing the two tools share.
 * **Threads.** Blocking work runs on worker threads and returns to the
   GTK main thread through `run_on_main_thread`.
 * **Windows.** `winsupport` runs before GTK is imported. `ascii_paths`

@@ -101,7 +101,7 @@ class MediaTranscription:
             raise RuntimeError(f"File not found: {os.path.basename(self._request.media_path)}")
         problems = problems_with_model_dir(self._request.engine.model_dir)
         if problems:
-            raise RuntimeError(f"The speech model is not usable: {problems[0]}. Open Speech Settings to fix it.")
+            raise RuntimeError(f"The speech model is not usable: {problems[0]}. Open Audio/Video Settings to fix it.")
 
     def _plan_resume(self) -> tuple[list[Segment], str | None]:
         """Return the segments to keep from an interrupted run and the language to use.

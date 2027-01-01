@@ -1,10 +1,10 @@
 # SPDX-FileCopyrightText: 2026 AbuKaram01
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""The "OCR language" row with its OCR Settings gear.
+"""The "OCR language" row with the gear that opens the settings of its tool.
 
-There is one instance per tab. Each instance re-reads the available languages for the current language source
-on refresh(), so every tab follows changes made in OCR Settings.
+There is one instance per tab. Each instance re-reads the available languages for the language source of its tool
+on refresh(), so every tab follows changes made in its settings.
 """
 
 from __future__ import annotations
@@ -15,35 +15,38 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw
 
-import settings as app_settings
 from providers.engine_settings import SYSTEM_LANG_SOURCE
 from providers.tesseract import DEFAULT_LANG, available_langs_for_source, build_lang_options
 from ui import saved_settings
+from tools import label
 from ui.widgets import flat_icon_button, make_icon_prefix, string_list
 
-# Tooltips of the OCR Settings gear: normal and while an extraction is running.
-_SETTINGS_TOOLTIP = "OCR Settings"
-_SETTINGS_LOCKED_TOOLTIP = "OCR Settings \u2014 unavailable while an extraction is running"
+# Tooltips of the settings gear: normal and while an extraction is running.
+_SETTINGS_TOOLTIP = "{label} Settings"
+_SETTINGS_LOCKED_TOOLTIP = "{label} Settings \u2014 unavailable while an extraction is running"
 
 
 class LanguageSelector:
-    """An Adw.ComboRow of OCR languages with an OCR Settings button as its suffix.
+    """An Adw.ComboRow of OCR languages with a settings button as its suffix.
 
-    *title* and *subtitle* label the row; *on_open_settings* is the click handler of the gear button.
+    *tool* is the tool (PDF or Image) whose language source and last language the row follows; *title* and
+    *subtitle* label the row; *on_open_settings* is the click handler of the gear button.
 
-    The selector never disables the combo row itself: the OCR Settings gear lives inside it as a suffix, and GTK
+    The selector never disables the combo row itself: the settings gear lives inside it as a suffix, and GTK
     cascades a row's insensitivity down to its children. Disabling the row would make the gear unclickable too,
     locking the user out of the one place that lets them fix a "no languages" situation (switch the source back,
     or download a language). Use set_settings_enabled() to lock the gear alone.
     """
 
-    def __init__(self, title: str, on_open_settings, subtitle: str | None = None):
+    def __init__(self, tool: str, title: str, on_open_settings, subtitle: str | None = None):
+        self._tool = tool
         self.row = Adw.ComboRow()
         self.row.set_title(title)
         if subtitle:
             self.row.set_subtitle(subtitle)
         self.row.add_prefix(make_icon_prefix("preferences-desktop-locale-symbolic"))
-        self._settings_button = flat_icon_button("emblem-system-symbolic", _SETTINGS_TOOLTIP, on_open_settings)
+        self._settings_button = flat_icon_button(
+            "emblem-system-symbolic", _SETTINGS_TOOLTIP.format(label=label(tool)), on_open_settings)
         self.row.add_suffix(self._settings_button)
 
         self._codes: list[str] = []
@@ -75,7 +78,7 @@ class LanguageSelector:
 
     def refresh(self) -> None:
         """Re-read the language source and repopulate the row."""
-        available = available_langs_for_source(saved_settings.valid_lang_source())
+        available = available_langs_for_source(saved_settings.valid_lang_source(self._tool))
         options = build_lang_options(available)
         self._codes = [code for code, _name in options]
         if options:
@@ -85,24 +88,25 @@ class LanguageSelector:
             self.row.set_model(string_list([self._no_languages_message()]))
 
     def set_settings_enabled(self, enabled: bool) -> None:
-        """Enable or disable the OCR Settings gear.
+        """Enable or disable the settings gear.
 
         The gear is locked while any extraction is running, because changing or deleting language data mid-run
         could break that job.
         """
         self._settings_button.set_sensitive(enabled)
-        self._settings_button.set_tooltip_text(_SETTINGS_TOOLTIP if enabled else _SETTINGS_LOCKED_TOOLTIP)
+        self._settings_button.set_tooltip_text(
+            (_SETTINGS_TOOLTIP if enabled else _SETTINGS_LOCKED_TOOLTIP).format(label=label(self._tool)))
 
     def _initial_index(self) -> int:
         """Return the index of the language used last time, else the default, else the first."""
-        saved = app_settings.get(saved_settings.LAST_OCR_LANG, DEFAULT_LANG)
+        saved = saved_settings.ocr_get(self._tool, saved_settings.LAST_OCR_LANG, DEFAULT_LANG)
         for wanted in (saved, DEFAULT_LANG):
             if wanted in self._codes:
                 return self._codes.index(wanted)
         return 0
 
-    @staticmethod
-    def _no_languages_message() -> str:
-        if saved_settings.valid_lang_source() == SYSTEM_LANG_SOURCE:
-            return "No language packs installed \u2014 open OCR Settings"
-        return "No languages downloaded for this quality \u2014 open OCR Settings"
+    def _no_languages_message(self) -> str:
+        settings_name = f"{label(self._tool)} Settings"
+        if saved_settings.valid_lang_source(self._tool) == SYSTEM_LANG_SOURCE:
+            return f"No language packs installed \u2014 open {settings_name}"
+        return f"No languages downloaded for this quality \u2014 open {settings_name}"

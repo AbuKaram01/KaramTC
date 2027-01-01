@@ -31,7 +31,7 @@ _TRANSCRIBE_OPTIONS = {
 # Shown instead of the raw error when a GPU run fails because of the CUDA libraries.
 _GPU_LIBRARY_HINT = (
     "The GPU could not be used (CUDA libraries are missing or incompatible). "
-    "Set Processing device to CPU in Speech Settings."
+    "Set Processing device to CPU in Audio/Video Settings."
 )
 # Lower-case fragments that identify a missing or incompatible CUDA library in an error message.
 _GPU_ERROR_MARKERS = ("cublas", "cudnn", "cuda")

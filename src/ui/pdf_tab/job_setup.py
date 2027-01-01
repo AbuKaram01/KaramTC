@@ -19,6 +19,7 @@ from core.book import (
     book_paths, normalize_image_dpi, normalize_jpeg_quality,
 )
 from providers.tesseract import DEFAULT_LANG, is_installed
+from tools import PDF
 from ui import saved_settings
 
 
@@ -31,7 +32,7 @@ def problem_blocking_start(
         if not is_installed():
             return "Tesseract is not installed — please install it first"
         if not has_languages:
-            return "No OCR language available \u2014 pick one from the gear icon (OCR Settings)"
+            return "No OCR language available \u2014 pick one from the gear icon (PDF Settings)"
     if page_count and excluded_count >= page_count:
         return "All pages are excluded \u2014 include at least one page to extract"
     return None
@@ -79,8 +80,8 @@ def build_request(
         jpg_quality=normalize_jpeg_quality(
             app_settings.get(saved_settings.PDF_JPEG_QUALITY, BOOK_IMAGE_JPEG_QUALITY)),
         output_format=options.output_format,
-        engine=saved_settings.read_engine_settings(),
+        engine=saved_settings.read_engine_settings(PDF),
         excluded_pages=set(excluded_pages),
-        cpu_threads=saved_settings.cpu_threads_setting(),
+        cpu_threads=saved_settings.cpu_threads_setting(PDF),
     )
     return BookRequest(pdf_path, PROVIDER_TESSERACT, book_paths(pdf_path, output_dir), settings)

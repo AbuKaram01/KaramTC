@@ -37,11 +37,13 @@ class LanguageSourceGroup:
     """Preferences group for where Tesseract loads language files from, and the way into the download manager.
 
     Args:
+        tool: The tool (PDF or Image) whose language source this is.
         on_source_changed: Called with the new source id after it was saved.
         on_manage: Called without arguments to open the language manager.
     """
 
-    def __init__(self, on_source_changed, on_manage):
+    def __init__(self, tool: str, on_source_changed, on_manage):
+        self._tool = tool
         self._on_source_changed = on_source_changed
         self.group = Adw.PreferencesGroup(
             title="Language data", description="Where Tesseract loads language files from",
@@ -55,7 +57,7 @@ class LanguageSourceGroup:
         self._combo.set_model(string_list(
             ["System"] + [tier.capitalize() for tier, _label in tessdata_manager.QUALITY_TIERS]
         ))
-        saved = saved_settings.valid_lang_source()
+        saved = saved_settings.valid_lang_source(tool)
         self._combo.set_selected(SOURCE_IDS.index(saved) if saved in SOURCE_IDS else 0)
         self._combo.connect("notify::selected", self._on_selected)
         self.group.add(self._combo)
@@ -76,7 +78,7 @@ class LanguageSourceGroup:
         return SOURCE_IDS[self._combo.get_selected()]
 
     def _on_selected(self, _row, _param) -> None:
-        app_settings.set(saved_settings.OCR_LANG_SOURCE, self.selected_source)
+        saved_settings.ocr_set(self._tool, saved_settings.OCR_LANG_SOURCE, self.selected_source)
         self._update_source_subtitle()
         self._update_manage_row()
         self._on_source_changed(self.selected_source)
@@ -112,9 +114,10 @@ def describe_cpu_usage(usage: str, cores: int) -> str:
 
 
 class PerformanceGroup:
-    """Preferences group for how much of the processor OCR may use."""
+    """Preferences group for how much of the processor OCR may use (for one tool)."""
 
-    def __init__(self):
+    def __init__(self, tool: str):
+        self._tool = tool
         self.group = Adw.PreferencesGroup(
             title="Performance",
             description=(
@@ -126,7 +129,7 @@ class PerformanceGroup:
         self._row = Adw.ComboRow()
         self._row.set_title("CPU usage")
         self._row.set_model(string_list(label for _value, label in CPU_USAGE_OPTIONS))
-        saved = normalize_cpu_usage(app_settings.get(saved_settings.OCR_CPU_USAGE, DEFAULT_CPU_USAGE))
+        saved = normalize_cpu_usage(saved_settings.ocr_get(tool, saved_settings.OCR_CPU_USAGE, DEFAULT_CPU_USAGE))
         self._row.set_selected(_CPU_USAGE_IDS.index(saved))
         self._refresh_subtitle()
         self._row.connect("notify::selected", self._on_selected)
@@ -141,7 +144,7 @@ class PerformanceGroup:
 
     def _on_selected(self, _row, _param) -> None:
         self._refresh_subtitle()
-        app_settings.set(saved_settings.OCR_CPU_USAGE, self._selected_usage())
+        saved_settings.ocr_set(self._tool, saved_settings.OCR_CPU_USAGE, self._selected_usage())
 
 
 class PageImagesGroup:

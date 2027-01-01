@@ -1,9 +1,11 @@
 # SPDX-FileCopyrightText: 2026 AbuKaram01
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""The Articles and Telegram Settings dialog: the browser, the pauses of a run, Telegram, notifications and the history.
+"""The settings dialogs of the Articles tool and of the Telegram tool.
 
-Every change is saved to the settings file immediately, so the dialog has no "Apply" step.
+Articles Settings: the browser, the pauses of a run, notifications and the history. Telegram Settings: the API ID
+and hash, notifications and the history. Every change is saved to the settings file immediately, so the dialogs have
+no "Apply" step.
 """
 
 from gi.repository import Adw
@@ -37,36 +39,133 @@ def _spin_row(title: str, subtitle: str, value: float, bounds: tuple[float, floa
     return row
 
 
-class PreferencesDialog(Adw.PreferencesDialog):
-    """Where the user changes how the Articles and Telegram tabs behave.
+def _notifications_group(config: AppConfig, setting: str) -> Adw.PreferencesGroup:
+    group = Adw.PreferencesGroup(title="Notifications")
+    group.add(_switch_row(
+        "Notify me when it finishes", "A desktop notification, only when Textrium is not in front",
+        getattr(config, setting), setting,
+    ))
+    return group
+
+
+class _SettingsDialog(Adw.PreferencesDialog):
+    """What the settings dialogs of the two tools have in common: the toasts, and the History group.
+
+    Args:
+        title: The title of the dialog.
+        history: The history of the tool (for its "Clear" row).
+    """
+
+    def __init__(self, title: str, history: ArticleHistory | TelegramHistory) -> None:
+        super().__init__(title=title, search_enabled=False)
+        self._history = history
+
+    def add_toast_text(self, message: str) -> None:
+        """Show a short message at the bottom of the dialog."""
+        self.add_toast(Adw.Toast(title=message))
+
+    def _history_group(
+        self, config: AppConfig, menu_entry: str, enabled_setting: str, limit_setting: str, keep: int,
+        clear_body: str,
+    ) -> Adw.PreferencesGroup:
+        group = Adw.PreferencesGroup(
+            title="History", description=f"Menu > {menu_entry} lists the jobs of this tool that ended.",
+        )
+        group.add(_switch_row(
+            "Keep a history of finished jobs", "Lets you run a job again, or open its folder",
+            getattr(config, enabled_setting), enabled_setting,
+        ))
+        group.add(_spin_row(
+            "Jobs to keep", "The oldest are removed first",
+            keep, (MIN_HISTORY_LIMIT, MAX_HISTORY_LIMIT, 10), limit_setting,
+        ))
+        clear = Adw.ActionRow(
+            title="Clear the history", subtitle="Removes the list only, never what was saved", activatable=True,
+        )
+        clear.connect(
+            "activated", lambda _row: confirm_clear_history(self, self._clear_history, clear_body),
+        )
+        group.add(clear)
+        return group
+
+    def _clear_history(self) -> None:
+        self._history.clear()
+        self.add_toast_text("History cleared.")
+
+
+class ArticlesSettingsDialog(_SettingsDialog):
+    """Where the user changes how the Articles tab behaves.
 
     Args:
         downloads: The application's browser download manager, so a download goes on when this dialog is closed.
-        articles_history: The history of the Articles tool (for its "Clear" button).
-        telegram_history: The history of the Telegram tool (for its "Clear" button).
+        history: The history of the Articles tool (for its "Clear" row).
     """
 
-    def __init__(
-        self, downloads: BrowserDownloads, articles_history: ArticleHistory, telegram_history: TelegramHistory,
-    ) -> None:
-        super().__init__(title="Articles and Telegram Settings", search_enabled=False)
-        self._articles_history = articles_history
-        self._telegram_history = telegram_history
+    def __init__(self, downloads: BrowserDownloads, history: ArticleHistory) -> None:
+        super().__init__("Articles Settings", history)
         config = AppConfig.load()
-
         page = Adw.PreferencesPage()
         self.add(page)
         # The browser comes first: it is the one setting a run can depend on, and the welcome guide points here.
         page.add(self._browser_group(config, downloads))
         page.add(self._articles_group(config))
+        page.add(_notifications_group(config, "notify_when_done"))
+        page.add(self._history_group(
+            config, "Articles History", "history_enabled", "history_limit", config.history_keep,
+            "The list of finished jobs is removed. The saved articles are not touched.",
+        ))
+
+    def _browser_group(self, config: AppConfig, downloads: BrowserDownloads) -> Adw.PreferencesGroup:
+        group = Adw.PreferencesGroup(
+            title="Browser",
+            description="Pages that only show their content after JavaScript runs are read with a real browser.",
+        )
+        group.add(_switch_row(
+            "Use a real browser for JavaScript pages", "Slower, and only used when a page needs it",
+            config.use_browser_fallback, "use_browser_fallback",
+        ))
+        self._browser_row = BrowserRow(downloads, self.add_toast_text)
+        self.connect("closed", lambda _dialog: self._browser_row.detach())
+        group.add(self._browser_row)
+        return group
+
+    def _articles_group(self, config: AppConfig) -> Adw.PreferencesGroup:
+        group = Adw.PreferencesGroup(title="Articles", description="How a run behaves.")
+        group.add(_spin_row(
+            "Pause between requests (seconds)", "Be kind to the sites you read",
+            config.request_delay_seconds, (0, _MAX_DELAY_SECONDS, 0.5), "request_delay_seconds", digits=1,
+        ))
+        group.add(_switch_row(
+            "Follow the site's robots.txt", "Skip pages the site asks bots not to visit",
+            config.respect_robots, "respect_robots",
+        ))
+        return group
+
+
+class TelegramSettingsDialog(_SettingsDialog):
+    """Where the user changes how the Telegram tab behaves.
+
+    Args:
+        history: The history of the Telegram tool (for its "Clear" row).
+    """
+
+    def __init__(self, history: TelegramHistory) -> None:
+        super().__init__("Telegram Settings", history)
+        config = AppConfig.load()
+        page = Adw.PreferencesPage()
+        self.add(page)
         page.add(self._telegram_group())
-        page.add(self._notifications_group(config))
-        page.add(self._history_group(config))
+        page.add(_notifications_group(config, "telegram_notify_when_done"))
+        page.add(self._history_group(
+            config, "Telegram History", "telegram_history_enabled", "telegram_history_limit",
+            config.telegram_history_keep,
+            "The list of finished runs is removed. What was saved from the channels is not touched.",
+        ))
 
     def _telegram_group(self) -> Adw.PreferencesGroup:
         """The API ID and hash that Telegram gives every user (free, at my.telegram.org): needed to sign in."""
         group = Adw.PreferencesGroup(
-            title="Telegram",
+            title="Telegram account",
             description="Telegram gives every user an API ID and hash for free: sign in at my.telegram.org and open "
                         "API development tools. They stay on this computer.",
         )
@@ -100,74 +199,3 @@ class PreferencesDialog(Adw.PreferencesDialog):
             return
         save_credentials(credentials)
         self.add_toast(Adw.Toast(title="Saved. Now sign in from the Telegram tab."))
-
-    def _browser_group(self, config: AppConfig, downloads: BrowserDownloads) -> Adw.PreferencesGroup:
-        group = Adw.PreferencesGroup(
-            title="Browser",
-            description="Pages that only show their content after JavaScript runs are read with a real browser.",
-        )
-        group.add(_switch_row(
-            "Use a real browser for JavaScript pages", "Slower, and only used when a page needs it",
-            config.use_browser_fallback, "use_browser_fallback",
-        ))
-        self._browser_row = BrowserRow(downloads, self.add_toast_text)
-        self.connect("closed", lambda _dialog: self._browser_row.detach())
-        group.add(self._browser_row)
-        return group
-
-    def _articles_group(self, config: AppConfig) -> Adw.PreferencesGroup:
-        group = Adw.PreferencesGroup(title="Articles", description="How a run behaves.")
-        group.add(_spin_row(
-            "Pause between requests (seconds)", "Be kind to the sites you read",
-            config.request_delay_seconds, (0, _MAX_DELAY_SECONDS, 0.5), "request_delay_seconds", digits=1,
-        ))
-        group.add(_switch_row(
-            "Follow the site's robots.txt", "Skip pages the site asks bots not to visit",
-            config.respect_robots, "respect_robots",
-        ))
-        return group
-
-    def _notifications_group(self, config: AppConfig) -> Adw.PreferencesGroup:
-        group = Adw.PreferencesGroup(title="Notifications")
-        group.add(_switch_row(
-            "Notify me when it finishes", "A desktop notification, only when Textrium is not in front",
-            config.notify_when_done, "notify_when_done",
-        ))
-        return group
-
-    def _history_group(self, config: AppConfig) -> Adw.PreferencesGroup:
-        group = Adw.PreferencesGroup(
-            title="History",
-            description="Each tool keeps its own list of the jobs that ended: Menu > Articles History and "
-                        "Menu > Telegram History.",
-        )
-        group.add(_switch_row(
-            "Keep a history of finished jobs", "Lets you run a job again, or open its folder",
-            config.history_enabled, "history_enabled",
-        ))
-        group.add(_spin_row(
-            "Jobs to keep", "The oldest are removed first",
-            config.history_keep, (MIN_HISTORY_LIMIT, MAX_HISTORY_LIMIT, 10), "history_limit",
-        ))
-        for title, history, done, body in (
-            ("Clear the Articles history", self._articles_history, "Articles history cleared.",
-             "The list of finished jobs is removed. The saved articles are not touched."),
-            ("Clear the Telegram history", self._telegram_history, "Telegram history cleared.",
-             "The list of finished runs is removed. What was saved from the channels is not touched."),
-        ):
-            clear = Adw.ActionRow(title=title, subtitle="Removes the list only, never what was saved", activatable=True)
-            clear.connect(
-                "activated", lambda _row, history=history, done=done, body=body: confirm_clear_history(
-                    self, lambda: self._clear_history(history, done), body,
-                ),
-            )
-            group.add(clear)
-        return group
-
-    def add_toast_text(self, message: str) -> None:
-        """Show a short message at the bottom of the dialog."""
-        self.add_toast(Adw.Toast(title=message))
-
-    def _clear_history(self, history, done: str) -> None:
-        history.clear()
-        self.add_toast_text(done)

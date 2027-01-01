@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 AbuKaram01
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""The "Speech Settings" dialog of the Audio/Video tab.
+"""The "Audio/Video Settings" dialog of the Audio/Video tab: the speech model, the device, resuming and the history.
 
 The dialog is opened from the main menu and from the tab's "Set Up" banner. Everything is saved through settings.py
 as soon as it changes.
@@ -16,7 +16,9 @@ from gi.repository import Adw
 
 import settings as app_settings
 from core.media import DEVICE_AUTO, DEVICE_CPU, DEVICE_GPU, DEVICES
+from tools import MEDIA, label
 from ui import saved_settings
+from ui.history_settings import history_group
 from ui.speech_settings.model_group import ModelGroup
 from ui.widgets import string_list, switch_row
 
@@ -27,16 +29,17 @@ _DEVICE_HINTS = {
     DEVICE_GPU: "Much faster, but needs an NVIDIA GPU with its CUDA libraries",
 }
 
-# The one Speech Settings dialog that is currently open, if any.
+# The one Audio/Video Settings dialog that is currently open, if any.
 _open_dialog: SpeechSettingsDialog | None = None
 
 
-def present_speech_settings(parent, on_changed=None) -> None:
-    """Open Speech Settings over *parent*, unless the dialog is already open.
+def present_speech_settings(parent, on_changed=None, history=None) -> None:
+    """Open the Audio/Video Settings over *parent*, unless the dialog is already open.
 
     Args:
         parent: The widget the dialog is presented over.
         on_changed: Optional callback, passed on to the dialog (see SpeechSettingsDialog).
+        history: The history of the tool, for the "Clear" row of the History group.
     """
     global _open_dialog
     if _open_dialog is not None:
@@ -46,23 +49,24 @@ def present_speech_settings(parent, on_changed=None) -> None:
         global _open_dialog
         _open_dialog = None
 
-    dialog = SpeechSettingsDialog(on_changed=on_changed)
+    dialog = SpeechSettingsDialog(on_changed=on_changed, history=history)
     dialog.connect("closed", forget)
     _open_dialog = dialog
     dialog.present(parent)
 
 
 class SpeechSettingsDialog(Adw.PreferencesDialog):
-    """Preferences dialog for the speech model, the processing device and resuming interrupted transcriptions.
+    """Preferences dialog of the Audio/Video tool: the speech model, the device, resuming and the history.
 
     A model download that is still running is cancelled when the dialog closes; what was fetched is kept.
 
     Args:
         on_changed: Called without arguments whenever the model setup changes.
+        history: The history of the tool, for the "Clear" row of the History group.
     """
 
-    def __init__(self, on_changed=None):
-        super().__init__(title="Speech Settings")
+    def __init__(self, on_changed=None, history=None):
+        super().__init__(title=f"{label(MEDIA)} Settings")
         self.set_search_enabled(False)
         self.set_content_width(560)
         self.set_content_height(640)
@@ -74,6 +78,7 @@ class SpeechSettingsDialog(Adw.PreferencesDialog):
         page.add(self._model.group)
         page.add(self._build_performance_group())
         page.add(self._build_progress_group())
+        page.add(history_group(MEDIA, history, self, lambda message: self._toast(message, None)))
         self.connect("closed", lambda *_: self._model.cancel_download())
 
     def _toast(self, message: str, timeout: int | None) -> None:

@@ -17,7 +17,7 @@ from web.gui.browser_download import BrowserDownloads, BrowserRow  # noqa: E402
 from web.gui.form import LinkForm  # noqa: E402
 from ui.history_dialog import HistoryDialog, HistoryRow  # noqa: E402
 from web.gui.presentation import describe_history_entry  # noqa: E402
-from web.gui.preferences import PreferencesDialog  # noqa: E402
+from web.gui.preferences import ArticlesSettingsDialog, TelegramSettingsDialog  # noqa: E402
 
 if Gdk.Display.get_default() is None:
     pytest.skip("needs a display (run under xvfb-run)", allow_module_level=True)
@@ -49,7 +49,11 @@ def row_titled(dialog, kind, title):
 
 
 def preferences():
-    return PreferencesDialog(BrowserDownloads(), ArticleHistory(), TelegramHistory())
+    return ArticlesSettingsDialog(BrowserDownloads(), ArticleHistory())
+
+
+def telegram_preferences():
+    return TelegramSettingsDialog(TelegramHistory())
 
 
 # --- the form ---
@@ -219,6 +223,62 @@ def test_preferences_shows_what_is_saved():
     dialog = preferences()
     assert row_titled(dialog, Adw.SwitchRow, "Notify me when it finishes").get_active() is False
     assert row_titled(dialog, Adw.SpinRow, "Pause between requests (seconds)").get_value() == 4
+
+
+def test_the_telegram_settings_keep_their_own_notification_and_history_choices():
+    AppConfig(notify_when_done=False, history_enabled=False, history_limit=20).save()
+    dialog = telegram_preferences()
+    assert row_titled(dialog, Adw.SwitchRow, "Notify me when it finishes").get_active() is True
+    assert row_titled(dialog, Adw.SwitchRow, "Keep a history of finished jobs").get_active() is True
+    row_titled(dialog, Adw.SwitchRow, "Notify me when it finishes").set_active(False)
+    row_titled(dialog, Adw.SwitchRow, "Keep a history of finished jobs").set_active(False)
+    row_titled(dialog, Adw.SpinRow, "Jobs to keep").set_value(50)
+    saved = AppConfig.load()
+    assert (saved.telegram_notify_when_done, saved.telegram_history_enabled, saved.telegram_history_limit) == (
+        False, False, 50)
+    assert (saved.notify_when_done, saved.history_enabled, saved.history_limit) == (False, False, 20)
+
+
+def test_the_articles_settings_leave_the_telegram_choices_alone():
+    dialog = preferences()
+    row_titled(dialog, Adw.SwitchRow, "Notify me when it finishes").set_active(False)
+    row_titled(dialog, Adw.SpinRow, "Jobs to keep").set_value(30)
+    saved = AppConfig.load()
+    assert (saved.notify_when_done, saved.history_limit) == (False, 30)
+    assert (saved.telegram_notify_when_done, saved.telegram_history_limit) == (True, 200)
+
+
+def test_each_settings_dialog_has_only_the_rows_of_its_tool():
+    articles = {row.get_title() for row in walk(contents(preferences()), Adw.ActionRow)}
+    telegram = {row.get_title() for row in walk(contents(telegram_preferences()), Adw.ActionRow)}
+    assert "Follow the site's robots.txt" in articles and "Follow the site's robots.txt" not in telegram
+    telegram_entries = {row.get_title() for row in walk(contents(telegram_preferences()), Adw.EntryRow)}
+    assert {"API ID"} <= telegram_entries
+    assert not any(row.get_title() == "API ID" for row in walk(contents(preferences()), Adw.EntryRow))
+
+
+def test_the_telegram_tool_starts_from_the_choices_that_both_tools_shared():
+    from settings import set as save_setting
+    from web.config import separate_telegram_settings
+
+    save_setting("web_notify_when_done", False)
+    save_setting("web_history_limit", 40)
+    separate_telegram_settings()
+    telegram = AppConfig.load()
+    assert (telegram.telegram_notify_when_done, telegram.telegram_history_limit) == (False, 40)
+    assert telegram.telegram_history_enabled is True        # never changed, so it is still the default
+    save_setting("web_notify_when_done", True)               # from now on, the Articles choice is its own
+    assert AppConfig.load().telegram_notify_when_done is False
+
+
+def test_the_split_does_not_overwrite_what_telegram_already_chose():
+    from settings import set as save_setting
+    from web.config import separate_telegram_settings
+
+    save_setting("web_history_limit", 40)
+    save_setting("web_telegram_history_limit", 90)
+    separate_telegram_settings()
+    assert AppConfig.load().telegram_history_limit == 90
 
 
 def test_everything_the_old_advanced_section_offered_is_in_preferences():

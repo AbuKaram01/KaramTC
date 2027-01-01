@@ -46,8 +46,8 @@ class ImageTab(Gtk.Stack):
     """The Image tab: choose one image, run OCR on it, then copy or save the text.
 
     Args:
-        on_open_settings: Called when the OCR Settings gear is pressed.
-        on_busy_changed: Called whenever an extraction starts or ends, so that the window can lock OCR Settings
+        on_open_settings: Called when the settings gear is pressed.
+        on_busy_changed: Called whenever an extraction starts or ends, so that the window can lock its settings
             meanwhile.
         show_toast: Shows a short message (the window owns the toast overlay).
         history: Where the images that were recognised are recorded (the history of this tool); None records nothing.
@@ -90,11 +90,11 @@ class ImageTab(Gtk.Stack):
         return self._extracting
 
     def set_settings_enabled(self, enabled: bool) -> None:
-        """Enable or disable the OCR Settings gear of the language row."""
+        """Enable or disable the settings gear of the language row."""
         self._form.language.set_settings_enabled(enabled)
 
     def refresh_languages(self) -> None:
-        """Re-read the available languages, after OCR Settings changed them."""
+        """Re-read the available languages, after the settings changed them."""
         self._form.language.refresh()
         self._update_extract_button()
 
@@ -186,7 +186,7 @@ class ImageTab(Gtk.Stack):
         self._form.set_extract_enabled(False)
         self._form.show_progress(True)
         lang = self._form.language.selected_code()
-        app_settings.set(saved_settings.LAST_OCR_LANG, lang)
+        saved_settings.ocr_set(IMAGE, saved_settings.LAST_OCR_LANG, lang)
         # The image path is passed to the worker instead of being re-read later: should a different image become
         # selected before this finishes, the worker must still process the one that was selected here.
         threading.Thread(target=self._worker, args=(self._image_path, lang), daemon=True).start()
@@ -196,7 +196,7 @@ class ImageTab(Gtk.Stack):
         try:
             # Always ask for a confidence score and a searchable-PDF sidecar: both come out of the same Tesseract
             # invocation as the plain text, so they cost nothing extra for a single image.
-            options = saved_settings.build_ocr_options(want_pdf=True, want_confidence=True)
+            options = saved_settings.build_ocr_options(IMAGE, want_pdf=True, want_confidence=True)
             result = run_ocr(
                 image_path, PROVIDER_TESSERACT, lang, progress_cb=self._report_progress, options=options,
             )

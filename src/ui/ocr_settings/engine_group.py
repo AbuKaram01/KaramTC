@@ -14,7 +14,6 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk
 
-import settings as app_settings
 from providers.ocr_types import DEFAULT_OEM, DEFAULT_PSM, TESSERACT_TOGGLE_VARIABLES
 from providers.tesseract import OEM_OPTIONS, PSM_OPTIONS, psm_index
 from ui import saved_settings
@@ -32,10 +31,12 @@ class EngineGroup:
     Every control writes its value to the settings as soon as it changes.
 
     Args:
+        tool: The tool (PDF or Image) whose choices these are.
         on_psm_changed: Called without arguments after a new page segmentation mode was saved.
     """
 
-    def __init__(self, on_psm_changed):
+    def __init__(self, tool: str, on_psm_changed):
+        self._tool = tool
         self._on_psm_changed = on_psm_changed
         self.group = Adw.PreferencesGroup(
             title="Recognition engine",
@@ -60,7 +61,7 @@ class EngineGroup:
         self._oem_row = Adw.ComboRow()
         self._oem_row.set_title("Engine mode (OEM)")
         self._oem_row.set_model(string_list(label for _value, label, _description in OEM_OPTIONS))
-        saved = app_settings.get(saved_settings.OCR_OEM, DEFAULT_OEM)
+        saved = saved_settings.ocr_get(self._tool, saved_settings.OCR_OEM, DEFAULT_OEM)
         self._oem_row.set_selected(
             next((i for i, (value, _l, _d) in enumerate(OEM_OPTIONS) if value == saved), _DEFAULT_OEM_INDEX)
         )
@@ -74,7 +75,7 @@ class EngineGroup:
         self._psm_row.set_model(string_list(label for _value, label, _description in PSM_OPTIONS))
         # psm_index() maps removed or unknown values (for example PSM 0 or 2 saved by an earlier version) to the
         # default mode instead of a wrong list position.
-        self._psm_row.set_selected(psm_index(app_settings.get(saved_settings.OCR_PSM, DEFAULT_PSM)))
+        self._psm_row.set_selected(psm_index(saved_settings.ocr_get(self._tool, saved_settings.OCR_PSM, DEFAULT_PSM)))
         self._psm_row.connect("notify::selected", self._on_psm_selected)
         self.group.add(self._psm_row)
         self._update_subtitle(self._psm_row, PSM_OPTIONS)
@@ -86,11 +87,11 @@ class EngineGroup:
             row.set_subtitle(options[index][2])
 
     def _on_oem_selected(self, row, _param) -> None:
-        app_settings.set(saved_settings.OCR_OEM, OEM_OPTIONS[row.get_selected()][0])
+        saved_settings.ocr_set(self._tool, saved_settings.OCR_OEM, OEM_OPTIONS[row.get_selected()][0])
         self._update_subtitle(row, OEM_OPTIONS)
 
     def _on_psm_selected(self, row, _param) -> None:
-        app_settings.set(saved_settings.OCR_PSM, PSM_OPTIONS[row.get_selected()][0])
+        saved_settings.ocr_set(self._tool, saved_settings.OCR_PSM, PSM_OPTIONS[row.get_selected()][0])
         self._update_subtitle(row, PSM_OPTIONS)
         self._on_psm_changed()
 
@@ -109,35 +110,35 @@ class EngineGroup:
         self._add_edges_rows(expander)
         return expander
 
-    @staticmethod
-    def _setting_switch_row(setting_key: str, title: str) -> Adw.ActionRow:
+    def _setting_switch_row(self, setting_key: str, title: str) -> Adw.ActionRow:
         """Build one switch row bound to a boolean setting.
 
         Titles are the raw variable names rather than friendly prose: that is exactly what a user tuning these
         already looks for, and guessing a description for an internal variable risks being subtly wrong.
         """
         row, _switch = switch_row(
-            title, bool(app_settings.get(setting_key, False)),
-            lambda switch, _param: app_settings.set(setting_key, switch.get_active()),
+            title, bool(saved_settings.ocr_get(self._tool, setting_key, False)),
+            lambda switch, _param: saved_settings.ocr_set(self._tool, setting_key, switch.get_active()),
         )
         return row
 
     def _add_edges_rows(self, expander: Adw.ExpanderRow) -> None:
         edges_row, edges_switch = switch_row(
             "edges_max_children_per_outline",
-            bool(app_settings.get(saved_settings.OCR_EDGES_ENABLED, False)),
+            bool(saved_settings.ocr_get(self._tool, saved_settings.OCR_EDGES_ENABLED, False)),
         )
         expander.add_row(edges_row)
 
         scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, *_EDGES_SCALE_RANGE, _EDGES_SCALE_STEP)
-        scale.set_value(app_settings.get(saved_settings.OCR_EDGES_VALUE, saved_settings.EDGES_DEFAULT_VALUE))
+        scale.set_value(
+            saved_settings.ocr_get(self._tool, saved_settings.OCR_EDGES_VALUE, saved_settings.EDGES_DEFAULT_VALUE))
         scale.set_draw_value(True)
         scale.set_value_pos(Gtk.PositionType.RIGHT)
         scale.set_hexpand(True)
         scale.set_sensitive(edges_switch.get_active())
         scale.connect(
             "value-changed",
-            lambda widget: app_settings.set(saved_settings.OCR_EDGES_VALUE, int(widget.get_value())),
+            lambda widget: saved_settings.ocr_set(self._tool, saved_settings.OCR_EDGES_VALUE, int(widget.get_value())),
         )
         edges_switch.connect("notify::active", lambda switch, _param: self._on_edges_toggled(switch, scale))
         scale.set_margin_start(12)
@@ -146,10 +147,9 @@ class EngineGroup:
         scale.set_margin_bottom(8)
         expander.add_row(scale)
 
-    @staticmethod
-    def _on_edges_toggled(switch: Gtk.Switch, scale: Gtk.Scale) -> None:
+    def _on_edges_toggled(self, switch: Gtk.Switch, scale: Gtk.Scale) -> None:
         enabled = switch.get_active()
-        app_settings.set(saved_settings.OCR_EDGES_ENABLED, enabled)
+        saved_settings.ocr_set(self._tool, saved_settings.OCR_EDGES_ENABLED, enabled)
         scale.set_sensitive(enabled)
 
     # --- Custom parameters ---
@@ -157,8 +157,9 @@ class EngineGroup:
     def _build_custom_parameters(self) -> None:
         entry = Adw.EntryRow()
         entry.set_title("Custom parameters")
-        entry.set_text(app_settings.get(saved_settings.OCR_CUSTOM_PARAMS, ""))
-        entry.connect("changed", lambda row: app_settings.set(saved_settings.OCR_CUSTOM_PARAMS, row.get_text()))
+        entry.set_text(saved_settings.ocr_get(self._tool, saved_settings.OCR_CUSTOM_PARAMS, ""))
+        entry.connect(
+            "changed", lambda row: saved_settings.ocr_set(self._tool, saved_settings.OCR_CUSTOM_PARAMS, row.get_text()))
         self.group.add(entry)
 
         hint = Adw.ActionRow()

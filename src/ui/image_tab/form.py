@@ -16,6 +16,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk
 
 from ui.image_tab.preview import PREVIEW_HEIGHT
+from tools import IMAGE
 from ui.language_selector import LanguageSelector
 from ui.widgets import (
     add_file_drop_target, centered_row, dim_label, flat_text_button, labeled_button, make_icon_prefix,
@@ -35,7 +36,7 @@ class ImageForm:
     Args:
         on_choose_image: Called when the user asks to open or change the image.
         on_extract: Called when the Extract button is pressed.
-        on_open_settings: Called when the OCR Settings gear of the language row is pressed.
+        on_open_settings: Called when the settings gear of the language row is pressed.
         on_drop: Drop-target handler for files dropped onto the page.
 
     Attributes:
@@ -94,7 +95,7 @@ class ImageForm:
         self._file_row.add_suffix(flat_text_button("Change", on_choose_image))
         self._file_group.add(self._file_row)
 
-        self.language = LanguageSelector("Language", on_open_settings)
+        self.language = LanguageSelector(IMAGE, "Language", on_open_settings)
         self._file_group.add(self.language.row)
 
     def _build_extract_button(self, content: Gtk.Box, on_extract) -> None:

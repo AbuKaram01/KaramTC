@@ -23,7 +23,7 @@
 # of the Articles and Telegram tabs and the speech engine are installed one after the other and
 # reported separately: one that fails does not stop the other. The
 # Chromium for pages that need JavaScript is not part of this: it is downloaded from the program,
-# in Articles and Telegram Settings. TEXTRIUM_APP_DIR / TEXTRIUM_PYTHON exist only so this can be tested away from /opt.
+# in Articles Settings. TEXTRIUM_APP_DIR / TEXTRIUM_PYTHON exist only so this can be tested away from /opt.
 set -eu
 
 APP_DIR="${TEXTRIUM_APP_DIR:-/opt/textrium}"

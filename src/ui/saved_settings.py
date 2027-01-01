@@ -4,7 +4,8 @@
 """The saved choices of the user, read into domain objects.
 
 Defines every settings.json key the UI uses, so that no key is spelled twice, and is the one place that turns the
-saved OCR Settings into engine settings: both tabs read the exact same settings the same way.
+saved OCR choices of a tool into engine settings. The PDF and the Image tool each have their own OCR choices; a tool
+that never made one uses the choice saved before the tools had settings of their own (see ``ocr_get``).
 """
 
 from __future__ import annotations
@@ -20,7 +21,8 @@ from providers.engine_settings import EDGES_VARIABLE, SYSTEM_LANG_SOURCE, OcrEng
 from providers.ocr_types import DEFAULT_OEM, DEFAULT_PSM, TESSERACT_TOGGLE_VARIABLES, OcrOptions
 from providers.tesseract import DEFAULT_CPU_USAGE, threads_for_usage
 
-# OCR Settings (shared by both tabs)
+# OCR choices. Each of the PDF and Image tools keeps them under its own name ("pdf_ocr_psm", "image_ocr_psm"); the
+# names below are the part after the tool (see ``ocr_get``), and the names that earlier versions shared between both.
 OCR_LANG_SOURCE = "ocr_lang_source"
 OCR_CPU_USAGE = "ocr_cpu_usage"
 OCR_OEM = "ocr_oem"
@@ -78,60 +80,78 @@ EDGES_VALUE_RANGE = (1, 1000)
 
 
 def toggle_setting_key(variable: str) -> str:
-    """Return the settings key of a Tesseract toggle variable (for example "ocr_chop_enable")."""
+    """Return the name of a Tesseract toggle variable as a setting (for example "ocr_chop_enable")."""
     return f"ocr_{variable}"
 
 
-def valid_lang_source() -> str:
-    """Return the saved language-data source ("system" or a quality tier), or "system" if the stored value is not one.
+def ocr_get(tool: str, key: str, default):
+    """Read an OCR choice of a tool (``PDF`` or ``IMAGE``).
+
+    A tool keeps a choice under its own name (``pdf_ocr_psm``). A tool that never made that choice reads the one
+    saved before the tools had settings of their own (``ocr_psm``), so nobody loses their settings to the split, and
+    then the default.
+    """
+    own = f"{tool}_{key}"
+    if own in app_settings.load():
+        return app_settings.get(own, default)
+    return app_settings.get(key, default)
+
+
+def ocr_set(tool: str, key: str, value) -> None:
+    """Save an OCR choice of a tool, under the name of that tool only."""
+    app_settings.set(f"{tool}_{key}", value)
+
+
+def valid_lang_source(tool: str) -> str:
+    """Return the language-data source ("system" or a quality tier) of a tool, or "system" if the stored value is not one.
 
     The source is used to build folder names, so an arbitrary string from a damaged settings file must never get
     through.
     """
-    source = app_settings.get(OCR_LANG_SOURCE, SYSTEM_LANG_SOURCE)
+    source = ocr_get(tool, OCR_LANG_SOURCE, SYSTEM_LANG_SOURCE)
     valid_sources = (SYSTEM_LANG_SOURCE, *(tier for tier, _label in tessdata_manager.QUALITY_TIERS))
     return source if source in valid_sources else SYSTEM_LANG_SOURCE
 
 
-def cpu_threads_setting() -> int | None:
-    """Return the thread limit for the saved "CPU usage" choice (None = leave Tesseract alone)."""
-    return threads_for_usage(app_settings.get(OCR_CPU_USAGE, DEFAULT_CPU_USAGE))
+def cpu_threads_setting(tool: str) -> int | None:
+    """Return the thread limit for the "CPU usage" choice of a tool (None = leave Tesseract alone)."""
+    return threads_for_usage(ocr_get(tool, OCR_CPU_USAGE, DEFAULT_CPU_USAGE))
 
 
-def read_tess_extra_settings() -> dict:
-    """Return the named Tesseract toggles from the saved OCR Settings.
+def read_tess_extra_settings(tool: str) -> dict:
+    """Return the named Tesseract toggles chosen for a tool.
 
     The result has the shape that OcrEngineSettings.extra_variables expects.
     """
     extra = {
-        variable: app_settings.get(toggle_setting_key(variable), False)
+        variable: ocr_get(tool, toggle_setting_key(variable), False)
         for variable in TESSERACT_TOGGLE_VARIABLES
     }
-    if app_settings.get(OCR_EDGES_ENABLED, False):
+    if ocr_get(tool, OCR_EDGES_ENABLED, False):
         low, high = EDGES_VALUE_RANGE
-        extra[EDGES_VARIABLE] = max(low, min(high, app_settings.get(OCR_EDGES_VALUE, EDGES_DEFAULT_VALUE)))
+        extra[EDGES_VARIABLE] = max(low, min(high, ocr_get(tool, OCR_EDGES_VALUE, EDGES_DEFAULT_VALUE)))
     return extra
 
 
-def read_engine_settings() -> OcrEngineSettings:
-    """Return the OCR engine settings built from the saved OCR Settings."""
+def read_engine_settings(tool: str) -> OcrEngineSettings:
+    """Return the OCR engine settings of a tool, built from its saved OCR choices."""
     return OcrEngineSettings(
-        oem=app_settings.get(OCR_OEM, DEFAULT_OEM),
-        psm=app_settings.get(OCR_PSM, DEFAULT_PSM),
-        preserve_interword_spaces=app_settings.get(OCR_PRESERVE_SPACES, False),
-        custom_params=app_settings.get(OCR_CUSTOM_PARAMS, ""),
-        lang_source=valid_lang_source(),
-        extra_variables=read_tess_extra_settings(),
+        oem=ocr_get(tool, OCR_OEM, DEFAULT_OEM),
+        psm=ocr_get(tool, OCR_PSM, DEFAULT_PSM),
+        preserve_interword_spaces=ocr_get(tool, OCR_PRESERVE_SPACES, False),
+        custom_params=ocr_get(tool, OCR_CUSTOM_PARAMS, ""),
+        lang_source=valid_lang_source(tool),
+        extra_variables=read_tess_extra_settings(tool),
     )
 
 
-def build_ocr_options(want_pdf: bool = False, want_confidence: bool = True) -> OcrOptions:
-    """Return OcrOptions built from the saved OCR Settings.
+def build_ocr_options(tool: str, want_pdf: bool = False, want_confidence: bool = True) -> OcrOptions:
+    """Return OcrOptions built from the saved OCR choices of a tool.
 
     Used by the Image tab, which has no per-job settings of its own (unlike the resumable jobs of the PDF tab).
     """
-    return read_engine_settings().to_ocr_options(
-        want_pdf=want_pdf, want_confidence=want_confidence, threads=cpu_threads_setting(),
+    return read_engine_settings(tool).to_ocr_options(
+        want_pdf=want_pdf, want_confidence=want_confidence, threads=cpu_threads_setting(tool),
     )
 
 
@@ -200,11 +220,21 @@ def window_maximized() -> bool:
     return bool(app_settings.get(WINDOW_MAXIMIZED, False))
 
 
+def history_enabled_key(tool: str) -> str:
+    """The setting that says whether a tool keeps a history."""
+    return f"{tool}_history_enabled"
+
+
+def history_limit_key(tool: str) -> str:
+    """The setting that says how many jobs the history of a tool keeps."""
+    return f"{tool}_history_limit"
+
+
 def history_enabled(tool: str) -> bool:
     """Whether the tool keeps a history of the jobs that ended (on unless the user turned it off)."""
-    return bool(app_settings.get(f"{tool}_history_enabled", True))
+    return bool(app_settings.get(history_enabled_key(tool), True))
 
 
 def history_keep(tool: str) -> int:
     """How many jobs the history of the tool keeps: the saved limit, kept within the allowed range."""
-    return clamp_limit(app_settings.get(f"{tool}_history_limit", DEFAULT_HISTORY_LIMIT))
+    return clamp_limit(app_settings.get(history_limit_key(tool), DEFAULT_HISTORY_LIMIT))

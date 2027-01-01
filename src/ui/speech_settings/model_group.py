@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 AbuKaram01
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""The "Speech model" group of the Speech Settings dialog: which model to use, and how to get it."""
+"""The "Speech model" group of the Audio/Video Settings dialog: which model to use, and how to get it."""
 
 from __future__ import annotations
 

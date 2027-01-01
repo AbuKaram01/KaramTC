@@ -18,7 +18,7 @@ from ui import saved_settings
 def problem_blocking_start(model_ready: bool, model_message: str) -> str | None:
     """Return why transcription cannot start right now (a message for the user), or None."""
     if not model_ready:
-        return f"{model_message} — open Speech Settings to set it up"
+        return f"{model_message} — open Audio/Video Settings to set it up"
     return None
 
 

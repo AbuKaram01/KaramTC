@@ -43,7 +43,7 @@ add and never crawls a site. Files go to
 `<folder>/<site>/<title>-<hash>.md` (default `Documents/Articles`), and a
 re-run skips what is already saved. Pages that only show their content
 after JavaScript runs are read with Chromium, which you download once in
-*Articles and Telegram Settings*.
+*Articles Settings*.
 
 **Telegram:** Sign in once, add channels, and each one gets settings of
 its own: what to save (text, files or both), the time period, file types,
@@ -57,10 +57,17 @@ History*, *Audio/Video History*, *Articles History*, *Telegram History*). A
 finished job can be opened again from it, and an article or channel job can be
 run again with the same settings.
 
-**OCR Settings** (shared by the PDF and Image tabs): engine mode, page
-segmentation mode, custom Tesseract parameters, and in-app download of
-language data at three quality tiers (`fast`, `standard`, `best`), with no
-`sudo` and independent of the system packages.
+Every tool has its own settings too, in the same menu (*PDF Settings*, *Image
+Settings*, *Audio/Video Settings*, *Articles Settings*, *Telegram Settings*;
+`Ctrl+,` opens those of the tab you are on). Each one also decides whether
+that tool keeps a history and how many jobs it keeps.
+
+**PDF Settings** and **Image Settings** hold the OCR choices of each of the two
+tools: engine mode, page segmentation mode, custom Tesseract parameters, CPU
+usage and the language source, so the two tabs can be tuned apart. The
+language data itself is downloaded once, in three quality tiers (`fast`,
+`standard`, `best`), with no `sudo` and independent of the system packages,
+and is shared by both.
 
 ## Speech models
 

@@ -33,7 +33,7 @@ from ..telegram_results import TelegramResults
 from ..telegram_worker import BatchWorker
 from .base import Host, show_start, show_stop, tab_page
 
-_NO_CREDENTIALS = "Add your API ID and hash in Articles and Telegram Settings first."
+_NO_CREDENTIALS = "Add your API ID and hash in Telegram Settings first."
 _NO_CHANNELS = "Add a channel first."
 _NONE_ON = "Turn on at least one channel first."
 
@@ -123,13 +123,13 @@ class TelegramTab(Adw.Bin):
     def refresh_account(self) -> None:
         """Look at the credentials and the session and say who is signed in.
 
-        Call it after the Articles and Telegram Settings changed.
+        Call it after the Telegram Settings changed.
         """
         if self._worker is not None or self._busy_account:
             return
         credentials = load_credentials()
         if credentials is None:
-            self._show_account(_NO_CREDENTIALS, "Open Settings", lambda: self.activate_action("win.web-settings", None))
+            self._show_account(_NO_CREDENTIALS, "Open Settings", lambda: self.activate_action("win.telegram-settings", None))
         elif not has_session():
             self._show_account("Not signed in.", "Sign In…", self._sign_in)
         else:
@@ -377,7 +377,7 @@ class TelegramTab(Adw.Bin):
         show_start(self._action_button)
         self._results.finish(results)
         self._record_in_history(results)
-        if AppConfig.load().notify_when_done:
+        if AppConfig.load().telegram_notify_when_done:
             if len(results) == 1:
                 mode = results[0].settings.mode if results[0].settings is not None else SaveMode.BOTH
                 self._host.notify_finished(*finish_notification(results[0].result, mode))
@@ -388,14 +388,14 @@ class TelegramTab(Adw.Bin):
     def _record_in_history(self, results: list[JobResult]) -> None:
         """Keep a line of the history for each channel that did something, if the user keeps a history."""
         config = AppConfig.load()
-        if self._history is None or not config.history_enabled:
+        if self._history is None or not config.telegram_history_enabled:
             return
         recorded = False
         for job in results:
             profile = self._running.get(job.job.profile_id)
             entry = history_entry(profile, job) if profile is not None else None
             if entry is not None:
-                self._history.add(entry, config.history_keep)
+                self._history.add(entry, config.telegram_history_keep)
                 recorded = True
         if recorded:
             self._on_history_recorded()

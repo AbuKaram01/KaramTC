@@ -5,7 +5,7 @@
 
 A link is typed or pasted in the field and added with the Add button (or Enter); the links added so far are listed
 below it, each with a button to remove it. Everything else (pauses, the browser, notifications) lives in
-Articles and Telegram Settings.
+Articles Settings.
 """
 
 from collections.abc import Callable, Iterable

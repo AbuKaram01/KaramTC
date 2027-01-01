@@ -13,10 +13,10 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk
 
-import settings as app_settings
 from providers import tessdata_manager
 from providers.ocr_types import DEFAULT_PSM
 from providers.tesseract import LANG_NAMES, psm_needs_osd
+from tools import IMAGE, PDF
 from ui import saved_settings
 from ui.widgets import clear_children, flat_icon_button
 
@@ -234,10 +234,13 @@ class LanguageManagerDialog(Adw.PreferencesDialog):
     def _on_delete(self, row: PackRow) -> None:
         tessdata_manager.delete(self._quality, row.code)
         self._refresh(row)
-        selected_psm = app_settings.get(saved_settings.OCR_PSM, DEFAULT_PSM)
-        if row.code == tessdata_manager.OSD_CODE and psm_needs_osd(selected_psm):
+        # The language data is shared by the PDF and the Image tool, so a mode of either one may need it.
+        needs_osd = any(
+            psm_needs_osd(saved_settings.ocr_get(tool, saved_settings.OCR_PSM, DEFAULT_PSM)) for tool in (PDF, IMAGE)
+        )
+        if row.code == tessdata_manager.OSD_CODE and needs_osd:
             self._toast(
-                "Orientation data removed \u2014 the selected page segmentation mode "
+                "Orientation data removed \u2014 a selected page segmentation mode "
                 "needs it, so re-download it or pick another mode"
             )
         else:

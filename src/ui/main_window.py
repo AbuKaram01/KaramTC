@@ -20,7 +20,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 import settings as app_settings
 from config import APP_NAME
 from providers.tesseract import is_installed
-from tools import ARTICLES, IMAGE, MEDIA, PDF, TELEGRAM, TOOLS
+from tools import ARTICLES, IMAGE, MEDIA, PDF, TELEGRAM, TOOLS, label
 from ui import dialogs, saved_settings
 from ui.histories import LOCAL_TOOLS, build_histories, clear_body, describe_local_entry, history_title
 from ui.history_dialog import HistoryDialog
@@ -66,7 +66,7 @@ _IMAGE_RUNNING_BODY = (
 _MEDIA_RUNNING_BODY = (
     "A recording is still being transcribed. Quitting now stops it "
     "partway \u2014 turn on \u201cContinue interrupted transcriptions\u201d in "
-    "Speech Settings to pick it up again next time."
+    "Audio/Video Settings to pick it up again next time."
 )
 
 
@@ -74,8 +74,9 @@ class OcrWindow(Adw.ApplicationWindow):
     """The application window: a header with the tab switcher and main menu above the five tabs.
 
     The tabs are PDF, Image, Audio/Video, Articles and Telegram. On start-up the window restores its saved size,
-    maximized state and last tab. It locks the Settings entry points while a job is running and asks for
-    confirmation before quitting in the middle of one. Every tab has a history of its own, opened from the main menu.
+    maximized state and last tab. It locks the settings of a tool while a job of that tool is running and asks for
+    confirmation before quitting in the middle of one. Every tab has a settings dialog and a history of its own,
+    opened from the main menu.
     """
 
     def __init__(self, **kwargs):
@@ -123,17 +124,18 @@ class OcrWindow(Adw.ApplicationWindow):
     def _build_header(self) -> Adw.HeaderBar:
         header = Adw.HeaderBar()
         header.set_title_widget(self._build_tab_switcher())
-        # OCR Settings are app-wide (shared by both OCR tabs), so they live in the main menu, reachable before any
-        # file is chosen, and, as a shortcut, in each tab's language row. Ctrl+, is bound in ui/app.py.
-        self._settings_action = Gio.SimpleAction.new("ocr-settings", None)
-        self._settings_action.connect("activate", self._on_open_ocr_settings)
-        self.add_action(self._settings_action)
-        self._speech_action = Gio.SimpleAction.new("speech-settings", None)
-        self._speech_action.connect("activate", self._on_open_speech_settings)
-        self.add_action(self._speech_action)
-        web_settings_action = Gio.SimpleAction.new("web-settings", None)
-        web_settings_action.connect("activate", lambda *_: self._web.open_settings())
-        self.add_action(web_settings_action)
+        # Each tool has its own settings, in the main menu (reachable before any file is chosen) and, for the two OCR
+        # tools, as a shortcut in the language row of the tab. Ctrl+, opens those of the tab that is showing; it is
+        # bound in ui/app.py.
+        self._settings_actions: dict[str, Gio.SimpleAction] = {}
+        for tool in TOOLS:
+            settings_action = Gio.SimpleAction.new(f"{tool}-settings", None)
+            settings_action.connect("activate", lambda *_, tool=tool: self._open_settings(tool))
+            self.add_action(settings_action)
+            self._settings_actions[tool] = settings_action
+        current_settings = Gio.SimpleAction.new("current-settings", None)
+        current_settings.connect("activate", lambda *_: self._open_settings(self._current_tab))
+        self.add_action(current_settings)
         for tool in TOOLS:
             history_action = Gio.SimpleAction.new(f"{tool}-history", None)
             history_action.connect("activate", lambda *_, tool=tool: self._open_history(tool))
@@ -153,9 +155,8 @@ class OcrWindow(Adw.ApplicationWindow):
     def _build_main_menu() -> Gtk.MenuButton:
         menu = Gio.Menu()
         settings_section = Gio.Menu()
-        settings_section.append("OCR Settings", "win.ocr-settings")
-        settings_section.append("Speech Settings", "win.speech-settings")
-        settings_section.append("Articles and Telegram Settings", "win.web-settings")
+        for tool in TOOLS:
+            settings_section.append(f"{label(tool)} Settings", f"win.{tool}-settings")
         menu.append_section(None, settings_section)
         history_section = Gio.Menu()
         for tool in TOOLS:
@@ -214,19 +215,20 @@ class OcrWindow(Adw.ApplicationWindow):
         self._tab_stack = Gtk.Stack()
         self._tab_stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
         self._pdf_tab = PdfTab(
+            on_open_settings=lambda: self._open_settings(PDF),
             on_settings_changed=self._on_ocr_settings_changed,
             on_running_changed=self._update_settings_access,
             history=self._histories[PDF], on_history_recorded=lambda: self._refresh_history_dialog(PDF),
         )
         self._image_tab = ImageTab(
-            on_open_settings=self._on_open_ocr_settings,
+            on_open_settings=lambda: self._open_settings(IMAGE),
             on_busy_changed=self._update_settings_access,
             show_toast=self.show_toast,
             history=self._histories[IMAGE], on_history_recorded=lambda: self._refresh_history_dialog(IMAGE),
         )
         self._media_tab = MediaTab(
             on_running_changed=self._update_settings_access,
-            on_open_speech_settings=self._on_open_speech_settings,
+            on_open_speech_settings=lambda: self._open_settings(MEDIA),
             history=self._histories[MEDIA], on_history_recorded=lambda: self._refresh_history_dialog(MEDIA),
         )
         self._tab_stack.add_named(self._pdf_tab, _TAB_PDF)
@@ -358,42 +360,50 @@ class OcrWindow(Adw.ApplicationWindow):
         except Exception:  # noqa: BLE001 - a path that is gone, or no program for it: say so, do not crash
             self.show_toast("Could not open that")
 
-    # --- OCR Settings ---
+    # --- The settings of each tool ---
 
     def _is_ocr_busy(self) -> bool:
         return self._image_tab.is_busy() or self._pdf_tab.is_running()
 
-    def _on_open_ocr_settings(self, *_) -> None:
-        if self._is_ocr_busy():
-            self.show_toast("OCR Settings are locked while an extraction is running")
+    def _is_running(self, tool: str) -> bool:
+        """Whether a job of this tool is running now (the Articles and Telegram settings are never locked)."""
+        return {
+            PDF: self._pdf_tab.is_running, IMAGE: self._image_tab.is_busy, MEDIA: self._media_tab.is_running,
+        }.get(tool, lambda: False)()
+
+    def _open_settings(self, tool: str) -> None:
+        """Open the settings of one tool over the window, unless a job of that tool is running."""
+        if self._is_running(tool):
+            what = "a transcription" if tool == MEDIA else "an extraction"
+            self.show_toast(f"{label(tool)} Settings are locked while {what} is running")
             return
-        present_ocr_settings(self, on_changed=self._on_ocr_settings_changed)
+        if tool in TAB_IDS:
+            self._web.open_settings(tool)
+        elif tool == MEDIA:
+            present_speech_settings(self, on_changed=self._media_tab.refresh, history=self._histories[MEDIA])
+        else:
+            present_ocr_settings(
+                self, tool, on_changed=self._on_ocr_settings_changed, history=self._histories[tool],
+                languages_locked=self._is_ocr_busy,
+            )
 
     def _update_settings_access(self) -> None:
-        """Lock the Settings entry points while a job is running.
+        """Lock the settings of a tool while one of its jobs is running.
 
-        The OCR Settings entry points (menu item, Ctrl+, and both gear buttons) are locked while an extraction is
-        running in either OCR tab, and Speech Settings while a recording is being transcribed. Deleting a language
-        or model, or switching the source, under a running job could make it fail.
+        The menu item, Ctrl+, and the gear of the language row are locked while an extraction is running in that OCR
+        tab, and the Audio/Video Settings while a recording is being transcribed. Switching the source of the
+        languages, or deleting a model, under a running job could make it fail. The language data is shared by the
+        two OCR tools, so its manager stays closed while either of them runs (see ``_open_settings``).
         """
-        enabled = not self._is_ocr_busy()
-        self._settings_action.set_enabled(enabled)
-        self._image_tab.set_settings_enabled(enabled)
-        self._pdf_tab.set_settings_enabled(enabled)
-        self._speech_action.set_enabled(not self._media_tab.is_running())
+        for tool in (PDF, IMAGE, MEDIA):
+            self._settings_actions[tool].set_enabled(not self._is_running(tool))
+        self._image_tab.set_settings_enabled(not self._is_running(IMAGE))
+        self._pdf_tab.set_settings_enabled(not self._is_running(PDF))
 
     def _on_ocr_settings_changed(self) -> None:
         """Refresh the language rows of both OCR tabs after the language source or the downloaded languages changed."""
         self._image_tab.refresh_languages()
         self._pdf_tab.refresh_languages()
-
-    # --- Speech Settings ---
-
-    def _on_open_speech_settings(self, *_) -> None:
-        if self._media_tab.is_running():
-            self.show_toast("Speech Settings are locked while a transcription is running")
-            return
-        present_speech_settings(self, on_changed=self._media_tab.refresh)
 
     def _on_open_welcome(self, *_) -> None:
         """Open the welcome guide over the window; one that is already open stays."""

@@ -62,7 +62,7 @@ class MediaTab(Adw.Bin):
 
     Args:
         on_running_changed: Called whenever a transcription starts or ends.
-        on_open_speech_settings: Opens the Speech Settings dialog.
+        on_open_speech_settings: Opens the Audio/Video Settings dialog.
         history: Where the transcriptions that ended are recorded (the history of this tool); None records nothing.
         on_history_recorded: Called after something was recorded, so that an open history can show it.
     """
@@ -108,7 +108,7 @@ class MediaTab(Adw.Bin):
         return self._media_path == entry.source
 
     def refresh(self) -> None:
-        """Re-check the speech engine and model; called after Speech Settings changed."""
+        """Re-check the speech engine and model; called after the Audio/Video Settings changed."""
         # A package that was installed while the app runs must be found as well.
         importlib.invalidate_caches()
         self._pages.set_visible_child_name(_PAGE_MAIN if speech_engine_installed() else _PAGE_MISSING)

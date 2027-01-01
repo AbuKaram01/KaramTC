@@ -4,7 +4,8 @@
 """The Articles and Telegram tabs inside the main window, and what only they need from it.
 
 The window asks this class for the pages of the two tabs and for their entries in the menu (the settings dialog and
-the history of each tab: Articles and Telegram have a history each), and hands it the choice of tab. The tabs
+the history of each tab: Articles and Telegram have a settings dialog and a history each), and hands it the choice of
+tab. The tabs
 themselves are in ``web.gui.tabs``.
 
 They are built the first time the user opens them, not at start-up: the program then starts as fast as before, and
@@ -30,7 +31,7 @@ from ui.platform_support import windows_support
 from ui.web_missing import ARTICLES_PACKAGES, TELEGRAM_PACKAGES, build_packages_missing_page
 from web.core.history import ArticleHistory, HistoryEntry, TelegramHistory, TelegramHistoryEntry
 from web.gui.browser_download import BrowserDownloads
-from web.gui.preferences import PreferencesDialog
+from web.gui.preferences import ArticlesSettingsDialog, TelegramSettingsDialog
 from web.gui.presentation import describe_history_entry
 from web.gui.tabs.base import Host
 from web.gui.telegram_presentation import describe_telegram_entry, telegram_entry_tooltip
@@ -145,7 +146,7 @@ class WebTabs:
         self._browser_downloads = getattr(application, "browser_downloads", None) or BrowserDownloads()
         self._tabs: dict[str, object | None] = {tab: None for tab in TAB_IDS}
         self._slots = {tab: Adw.Bin() for tab in TAB_IDS}
-        self._settings_dialog = None
+        self._settings_dialogs: dict[str, Adw.PreferencesDialog | None] = {tab: None for tab in TAB_IDS}
         self._history_dialogs: dict[str, HistoryDialog | None] = {tab: None for tab in TAB_IDS}
 
     # --- The tabs ---
@@ -220,18 +221,21 @@ class WebTabs:
 
     # --- Settings and history ---
 
-    def open_settings(self) -> None:
-        """Open the Articles and Telegram Settings; one that is already open stays."""
-        if self._settings_dialog is not None:
+    def open_settings(self, tab: str) -> None:
+        """Open the settings of this tab (Articles or Telegram); one that is already open stays."""
+        if self._settings_dialogs[tab] is not None:
             return
-        dialog = PreferencesDialog(self._browser_downloads, self.histories[ARTICLES], self.histories[TELEGRAM])
-        dialog.connect("closed", self._on_settings_closed)
-        self._settings_dialog = dialog
+        if tab == ARTICLES:
+            dialog = ArticlesSettingsDialog(self._browser_downloads, self.histories[ARTICLES])
+        else:
+            dialog = TelegramSettingsDialog(self.histories[TELEGRAM])
+        dialog.connect("closed", lambda _dialog: self._on_settings_closed(tab))
+        self._settings_dialogs[tab] = dialog
         dialog.present(self._window)
 
-    def _on_settings_closed(self, _dialog) -> None:
-        self._settings_dialog = None
-        if self.telegram_tab is not None:
+    def _on_settings_closed(self, tab: str) -> None:
+        self._settings_dialogs[tab] = None
+        if tab == TELEGRAM and self.telegram_tab is not None:
             self.telegram_tab.refresh_account()  # the API ID and hash may have changed
 
     def open_history(self, tab: str) -> None:

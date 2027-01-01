@@ -58,20 +58,23 @@ class PdfTab(Adw.Bin):
     It has no page-navigation chrome of its own: it lives inside the tab switcher of the main window.
 
     Args:
-        on_settings_changed: Called when OCR Settings changes in a way that could affect which languages are
+        on_open_settings: Called when the settings gear of the language row is pressed. Without it, the tab opens
+            its own settings itself.
+        on_settings_changed: Called when the settings change in a way that could affect which languages are
             available, so that the parent window can refresh the other tab too. Without it, only this tab is
             refreshed.
-        on_running_changed: Called whenever an extraction starts or ends, so that the parent window can lock OCR
-            Settings while one runs.
+        on_running_changed: Called whenever an extraction starts or ends, so that the parent window can lock the
+            settings while one runs.
         history: Where the extractions that ended are recorded (the history of this tool); None records nothing.
         on_history_recorded: Called after something was recorded, so that an open history can show it.
     """
 
     def __init__(
         self, on_settings_changed=None, on_running_changed=None, history: LocalHistory | None = None,
-        on_history_recorded=None,
+        on_history_recorded=None, on_open_settings=None,
     ):
         super().__init__()
+        self._on_open_settings = on_open_settings
         self._on_settings_changed = on_settings_changed
         self._on_running_changed = on_running_changed
         self._history = history
@@ -101,11 +104,11 @@ class PdfTab(Adw.Bin):
         return self._is_running
 
     def set_settings_enabled(self, enabled: bool) -> None:
-        """Enable or disable the OCR Settings gear of the language selector."""
+        """Enable or disable the settings gear of the language selector."""
         self._language.set_settings_enabled(enabled)
 
     def refresh_languages(self) -> None:
-        """Reload the language list; called after OCR Settings changes the source or downloads/deletes a language."""
+        """Reload the language list; called after the settings change the source or download/delete a language."""
         self._language.refresh()
 
     def use_history_entry(self, entry) -> bool:
@@ -169,7 +172,7 @@ class PdfTab(Adw.Bin):
         self._source.add_to(self._file_group)
 
         self._language = LanguageSelector(
-            "OCR language", self._on_open_ocr_settings,
+            PDF, "OCR language", self._on_open_ocr_settings,
             subtitle="Applied to scanned pages only — text pages are extracted directly",
         )
         self._file_group.add(self._language.row)
@@ -215,11 +218,15 @@ class PdfTab(Adw.Bin):
     def _toast(self, message: str) -> None:
         dialogs.show_toast(self._toast_overlay, message)
 
-    # --- OCR Settings ---
+    # --- Settings ---
 
     def _on_open_ocr_settings(self, *_) -> None:
+        if self._on_open_settings is not None:
+            self._on_open_settings()
+            return
         present_ocr_settings(
-            self.get_root(), on_changed=self._on_settings_changed or self.refresh_languages,
+            self.get_root(), PDF, on_changed=self._on_settings_changed or self.refresh_languages,
+            history=self._history,
         )
 
     # --- Choosing the PDF ---
@@ -457,7 +464,7 @@ class PdfTab(Adw.Bin):
             self._pdf_path, output_dir, self._language.selected_code(), self._options, self._excluded_pages,
         )
         self._job = (self._pdf_path, output_dir)
-        app_settings.set(saved_settings.LAST_OCR_LANG, request.settings.lang)
+        saved_settings.ocr_set(PDF, saved_settings.LAST_OCR_LANG, request.settings.lang)
         # A fresh event per run, so that a Stop pressed during an earlier run cannot cancel this one.
         self._cancel_event = threading.Event()
         self._set_running(True)

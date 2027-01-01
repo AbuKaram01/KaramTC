@@ -60,7 +60,7 @@ class WhisperModel:
         repo: The Hugging Face repository.
         folder: The folder inside models_root(). The path is built from this, never from the saved id.
         size_text: The approximate download size, as shown to the user.
-        summary: Finishes the sentence "<label> ..." on the Speech Settings page.
+        summary: Finishes the sentence "<label> ..." on the Audio/Video Settings page.
         recommended: Whether the model is the one suggested to new users.
     """
 

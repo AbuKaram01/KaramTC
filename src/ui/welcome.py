@@ -47,15 +47,15 @@ _FEATURES = [
 ]
 _SETUP_STEPS = [
     ("preferences-system-symbolic", "OCR languages",
-     "Open OCR Settings (Ctrl+,) to download Tesseract language data inside the app, in fast, standard or best "
-     "quality. No sudo needed."),
+     "Open PDF Settings or Image Settings (Ctrl+, opens those of the tab you are on) to download Tesseract language "
+     "data inside the app, in fast, standard or best quality. No sudo needed. Each of the two keeps its own choices."),
     ("audio-x-generic-symbolic", "Speech model",
-     "Open Speech Settings to download a speech model, or to use a faster-whisper model folder you already have."),
+     "Open Audio/Video Settings to download a speech model, or to use a faster-whisper model folder you already have."),
     ("web-browser-symbolic", "Browser for web pages",
-     "Some pages only show their text after JavaScript runs. Open Articles and Telegram Settings to download Chromium "
+     "Some pages only show their text after JavaScript runs. Open Articles Settings to download Chromium "
      "once, so Textrium can read them. Skip it if you only read simple pages."),
     ("mail-send-symbolic", "Telegram account",
-     "Telegram gives every user an API ID and hash for free, at my.telegram.org. Type them in Articles and Telegram "
+     "Telegram gives every user an API ID and hash for free, at my.telegram.org. Type them in Telegram "
      "Settings, then press Sign In in the Telegram tab."),
     ("view-list-symbolic", "Pick a tab",
      "PDF, Image, Audio/Video, Articles and Telegram sit at the top of the window. Textrium opens on the tab you "

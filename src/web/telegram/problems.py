@@ -16,7 +16,7 @@ class TelegramProblem(Exception):
 _BY_TYPE: tuple[tuple[tuple[type[BaseException], ...], str], ...] = (
     (
         (errors.ApiIdInvalidError,),
-        "Telegram does not accept the API ID and hash. Check them in Articles and Telegram Settings.",
+        "Telegram does not accept the API ID and hash. Check them in Telegram Settings.",
     ),
     ((errors.ChannelPrivateError,), "This channel is private, or you are not a member of it."),
     (

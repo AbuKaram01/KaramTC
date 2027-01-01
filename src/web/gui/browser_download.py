@@ -4,7 +4,7 @@
 """Downloading the Chromium that Playwright drives, and the row that shows and controls it.
 
 The download belongs to the application (``BrowserDownloads``), not to the window that started it, so closing
-the Articles and Telegram Settings dialog does not interrupt it.
+the Articles Settings dialog does not interrupt it.
 """
 
 import threading

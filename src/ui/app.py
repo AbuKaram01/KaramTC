@@ -18,6 +18,7 @@ from config import APP_ID, APP_NAME, TAGLINE, VERSION, WEBSITE
 from providers import tesseract
 from ui.histories import build_histories
 from ui.main_window import OcrWindow
+from web.config import separate_telegram_settings
 from web.gui.browser_download import BrowserDownloads
 
 
@@ -38,6 +39,7 @@ class OcrApp(Adw.Application):
             flags=Gio.ApplicationFlags.DEFAULT_FLAGS,
         )
         self.browser_downloads = BrowserDownloads()
+        separate_telegram_settings()
         self.histories = build_histories()
         self.connect("activate", self._on_activate)
         self.connect("shutdown", self._on_shutdown)
@@ -54,7 +56,7 @@ class OcrApp(Adw.Application):
         show_action = Gio.SimpleAction.new("show-window", None)
         show_action.connect("activate", lambda *_: self.activate())
         self.add_action(show_action)
-        self.set_accels_for_action("win.ocr-settings", ["<primary>comma"])
+        self.set_accels_for_action("win.current-settings", ["<primary>comma"])
         self.set_accels_for_action("win.current-history", ["<primary>h"])
 
     def _on_activate(self, app):

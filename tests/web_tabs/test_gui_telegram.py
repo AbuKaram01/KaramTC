@@ -142,7 +142,7 @@ def channel_rows(tab):
 
 def test_without_the_api_id_and_hash_the_tab_sends_the_user_to_the_settings(make_tab):
     tab, _recorder = make_tab()
-    assert account_text(tab) == "Add your API ID and hash in Articles and Telegram Settings first."
+    assert account_text(tab) == "Add your API ID and hash in Telegram Settings first."
     assert tab._account_button.get_label() == "Open Settings"
 
 
@@ -195,7 +195,7 @@ def test_start_without_the_api_id_and_hash_says_what_to_do(make_tab):
     tab, recorder = make_tab()
     add_channel(tab)
     tab._action_button.emit("clicked")
-    assert recorder.toasts == ["Add your API ID and hash in Articles and Telegram Settings first."]
+    assert recorder.toasts == ["Add your API ID and hash in Telegram Settings first."]
     assert not tab.running
 
 
@@ -682,12 +682,12 @@ def test_a_text_only_run_shows_no_file_counts_and_makes_no_files_folder(make_tab
 
 
 def test_a_run_ends_with_a_desktop_notification_when_the_user_asked_for_one(make_tab, tmp_path):
-    update_saved_config(notify_when_done=True)
+    update_saved_config(telegram_notify_when_done=True)
     tab, recorder, _client = started_tab(make_tab, tmp_path, [FakeMessage(id=1, text="hello")])
     tab._action_button.emit("clicked")
     assert pump(lambda: not tab.running)
     assert recorder.finished == [("Textrium: Done", "Messages 1 · Texts 1 · Files 0 · Skipped 0 · Failed 0")]
-    update_saved_config(notify_when_done=False)
+    update_saved_config(telegram_notify_when_done=False)
     tab._action_button.emit("clicked")
     assert pump(lambda: not tab.running) and len(recorder.finished) == 1
 
@@ -884,7 +884,7 @@ def test_stopping_a_run_of_several_channels_leaves_the_rest_not_started(make_tab
 
 
 def test_the_notification_of_a_run_of_several_channels_says_how_they_ended(make_tab, tmp_path):
-    update_saved_config(notify_when_done=True)
+    update_saved_config(telegram_notify_when_done=True)
     tab, recorder, _client = several_channels(make_tab, tmp_path, two_channels(), {})
     tab._action_button.emit("clicked")
     assert pump(lambda: not tab.running)
@@ -1084,9 +1084,9 @@ def test_the_phone_can_be_changed_after_asking_for_the_code(make_login):
 
 def preferences_dialog():
     from web.gui.browser_download import BrowserDownloads
-    from web.gui.preferences import PreferencesDialog
+    from web.gui.preferences import TelegramSettingsDialog
 
-    return PreferencesDialog(BrowserDownloads(), ArticleHistory(), TelegramHistory())
+    return TelegramSettingsDialog(TelegramHistory())
 
 
 def test_valid_credentials_typed_in_preferences_are_saved():
@@ -1268,36 +1268,37 @@ def test_the_history_menu_entry_of_a_web_tool_opens_its_history_once(make_window
     assert pump(lambda: window._web._history_dialogs[tool] is None)
 
 
-def test_the_settings_menu_entry_opens_the_preferences_dialog_once(make_window):
+@pytest.mark.parametrize("tool, title", [("articles", "Articles Settings"), ("telegram", "Telegram Settings")])
+def test_the_settings_menu_entry_of_a_web_tab_opens_its_dialog_once(make_window, tool, title):
     app, window = make_window()
-    window.lookup_action("web-settings").activate(None)
+    window.lookup_action(f"{tool}-settings").activate(None)
     assert pump(lambda: isinstance(window.get_visible_dialog(), Adw.PreferencesDialog))
     dialog = window.get_visible_dialog()
-    assert dialog.get_title() == "Articles and Telegram Settings"
-    window.lookup_action("web-settings").activate(None)
-    assert window._web._settings_dialog is dialog
+    assert dialog.get_title() == title
+    window.lookup_action(f"{tool}-settings").activate(None)
+    assert window._web._settings_dialogs[tool] is dialog
     pump(timeout=0.7)                                          # a dialog that is still opening ignores close()
     dialog.close()
-    assert pump(lambda: window._web._settings_dialog is None)
+    assert pump(lambda: window._web._settings_dialogs[tool] is None)
 
 
 def test_the_telegram_tab_opens_the_settings_when_there_are_no_credentials(make_window):
     _app, window = make_window()
     window._select_tab(TELEGRAM_TAB)
     tab = window._web.telegram_tab
-    assert tab._account_row.get_subtitle() == "Add your API ID and hash in Articles and Telegram Settings first."
+    assert tab._account_row.get_subtitle() == "Add your API ID and hash in Telegram Settings first."
     assert tab._account_button.get_label() == "Open Settings"
     tab._account_button.emit("clicked")
-    assert pump(lambda: window._web._settings_dialog is not None)
+    assert pump(lambda: window._web._settings_dialogs["telegram"] is not None)
 
 
 def test_changing_the_credentials_in_the_settings_is_noticed_by_the_telegram_tab(make_window):
     _app, window = make_window()
     window._select_tab(TELEGRAM_TAB)
     tab = window._web.telegram_tab
-    assert tab._account_row.get_subtitle() == "Add your API ID and hash in Articles and Telegram Settings first."
+    assert tab._account_row.get_subtitle() == "Add your API ID and hash in Telegram Settings first."
     save_credentials(Credentials(1234567, HASH))
-    window._web._on_settings_closed(None)
+    window._web._on_settings_closed(TELEGRAM_TAB)
     assert tab._account_row.get_subtitle() == "Not signed in."
 
 
@@ -1553,12 +1554,12 @@ def test_a_run_that_was_stopped_is_recorded_as_stopped(make_tab, tmp_path):
 
 
 def test_nothing_is_recorded_when_the_user_keeps_no_history_and_the_limit_is_kept(make_tab, tmp_path):
-    update_saved_config(history_enabled=False)
+    update_saved_config(telegram_history_enabled=False)
     tab, history, told = a_history_tab(make_tab, tmp_path, two_channels())
     tab._action_button.emit("clicked")
     assert pump(lambda: not tab.running)
     assert history.entries() == [] and told == []
-    update_saved_config(history_enabled=True, history_limit=10)  # the smallest history there can be
+    update_saved_config(telegram_history_enabled=True, telegram_history_limit=10)  # the smallest history there can be
     for number in range(10):
         history.add(new_telegram_entry(f"@old_{number}", "/data/old", "done", (1, 1, 0, 0, 0), {}), 10)
     for channel in tab.channels:
