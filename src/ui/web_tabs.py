@@ -205,13 +205,12 @@ class WebTabs:
 
     # --- Quitting ---
 
-    def running_job(self) -> str | None:
-        """Return what to tell the user about the job of these tabs that quitting would interrupt, or None."""
-        for tab, spec in _SPECS.items():
-            built = self._tabs[tab]
-            if built is not None and built.running:
-                return spec.running_body
-        return None
+    def running_jobs(self) -> list[tuple[str, str]]:
+        """What to tell the user about each job of these tabs that quitting would interrupt: (tab, text) pairs."""
+        return [
+            (tab, spec.running_body) for tab, spec in _SPECS.items()
+            if self._tabs[tab] is not None and self._tabs[tab].running
+        ]
 
     def cancel(self) -> None:
         """Ask every running job to stop."""

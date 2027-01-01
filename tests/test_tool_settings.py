@@ -213,3 +213,31 @@ def test_the_language_manager_stays_closed_while_any_ocr_job_runs(running, monke
     window._pdf_tab._is_running = False
     dialog._open_language_manager()
     assert len(opened) == 1 and opened[0][0] == tier      # and opens once nothing runs
+
+
+# --- the tools at work at the same time ---
+
+def test_quitting_lists_every_job_that_is_running_not_only_the_first(running, monkeypatch):
+    _app, window = running
+    assert window._running_job() is None
+    window._pdf_tab._is_running = True
+    heading, body = window._running_job()
+    assert heading == "Extraction still running" and "PDF extraction" in body        # one job: told in full
+    monkeypatch.setattr(type(window._image_tab), "is_busy", lambda self: True)
+    monkeypatch.setattr(type(window._media_tab), "is_running", lambda self: True)
+    heading, body = window._running_job()
+    assert heading == "Jobs still running"
+    assert all(line in body for line in ("PDF:", "Image:", "Audio/Video:"))
+    assert "Articles:" not in body
+    window._pdf_tab._is_running = False
+
+
+def test_a_job_of_one_tool_leaves_the_controls_of_the_others_alone(running, monkeypatch):
+    _app, window = running
+    monkeypatch.setattr(type(window._media_tab), "is_running", lambda self: True)
+    window._update_settings_access()
+    assert window.lookup_action("media-settings").get_enabled() is False
+    for tool in (PDF, IMAGE, ARTICLES, TELEGRAM):
+        assert window.lookup_action(f"{tool}-settings").get_enabled() is True
+    assert window._image_tab._form.language._settings_button.get_sensitive() is True
+    assert window._pdf_tab._language._settings_button.get_sensitive() is True

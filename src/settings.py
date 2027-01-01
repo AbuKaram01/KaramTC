@@ -7,6 +7,9 @@ The file is ~/.config/<APP_ID>/settings.json (see config.APP_ID). Every read goe
 keeps no in-memory copy of the settings; the exception is values that cannot be written, which are held in memory for
 the rest of the session.
 
+The five tools work at the same time, and several of them save settings from their own threads, so a write takes a
+lock from reading the file to replacing it: two writes can never overwrite each other's change.
+
 Public API:
     load() -> dict: All saved settings (an empty dict if there are none).
     save(data): Overwrite the settings file atomically.
@@ -20,10 +23,15 @@ import contextlib
 import functools
 import json
 import os
+import threading
 
 from config import APP_ID, fallback_base_dir
 
 SETTINGS_FILE_NAME = "settings.json"
+
+# Held by every write, so that the read-change-write of one cannot interleave with that of another (the tools
+# save settings from their own threads). Re-entrant because set() calls load() and save() while holding it.
+_write_lock = threading.RLock()
 
 # Values that could not be written to disk (read-only home, full disk, ...).
 # They are still honoured for the rest of the session. Otherwise a choice the user just made would silently not take
@@ -112,14 +120,17 @@ def save(data: dict) -> bool:
         False if the file could not be written.
     """
     path = _config_path()
-    temp_path = path + ".tmp"
+    # A name of its own for each writer, so that not even a writer that bypasses the lock can replace the file of
+    # another one halfway.
+    temp_path = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(temp_path, "w", encoding="utf-8") as temp_file:
-            json.dump(data, temp_file, ensure_ascii=False, indent=2)
-            temp_file.flush()
-            os.fsync(temp_file.fileno())
-        os.replace(temp_path, path)
+        with _write_lock:
+            with open(temp_path, "w", encoding="utf-8") as temp_file:
+                json.dump(data, temp_file, ensure_ascii=False, indent=2)
+                temp_file.flush()
+                os.fsync(temp_file.fileno())
+            os.replace(temp_path, path)
         return True
     except Exception:
         with contextlib.suppress(OSError):
@@ -174,20 +185,22 @@ def get(key: str, default=None):
 
 def set(key: str, value) -> None:  # noqa: A001 — public API name used as app_settings.set(...)
     """Write a single key, merging with any previously saved settings."""
-    # load() already includes any not-yet-saved values.
-    data = load()
-    data[key] = value
-    if save(data):
-        # Everything, including earlier unsaved values, is on disk now.
-        _unsaved.clear()
-    else:
-        _unsaved[key] = value
+    with _write_lock:
+        # load() already includes any not-yet-saved values.
+        data = load()
+        data[key] = value
+        if save(data):
+            # Everything, including earlier unsaved values, is on disk now.
+            _unsaved.clear()
+        else:
+            _unsaved[key] = value
 
 
 def remove(key: str) -> None:
     """Delete a single key so that the setting goes back to its default; no-op if it is not stored."""
-    _unsaved.pop(key, None)
-    data = load()
-    if key in data:
-        del data[key]
-        save(data)
+    with _write_lock:
+        _unsaved.pop(key, None)
+        data = load()
+        if key in data:
+            del data[key]
+            save(data)

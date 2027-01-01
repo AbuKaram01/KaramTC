@@ -119,6 +119,14 @@ continue, or restart only the part whose settings changed.
   change. The language data on disk is the only thing the two tools share.
 * **Threads.** Blocking work runs on worker threads and returns to the
   GTK main thread through `run_on_main_thread`.
+* **All five tools at once.** Each tool runs its job on a thread of its own
+  (Telegram on a private asyncio loop) and shares nothing mutable with the
+  others: every Tesseract run gets its own temporary folder and its own
+  `tessdata` argument, each tool has its own settings keys and history file,
+  and the few files they all write (`settings.json`) are written under a
+  lock, through a temporary file of their own. Only the language data on
+  disk is shared, so its manager stays closed while an OCR job runs. The
+  quit prompt lists every job that is running.
 * **Windows.** `winsupport` runs before GTK is imported. `ascii_paths`
   keeps non-ASCII paths away from `tesseract.exe`.
 

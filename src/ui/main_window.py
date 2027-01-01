@@ -69,6 +69,15 @@ _MEDIA_RUNNING_BODY = (
     "Audio/Video Settings to pick it up again next time."
 )
 
+# One line for each kind of job, for the prompt that lists several jobs that quitting would interrupt.
+_RUNNING_LINES = {
+    PDF: "PDF: an extraction. Progress is saved, so it can be resumed next time.",
+    IMAGE: "Image: a text extraction. Its result is not saved anywhere yet and would be lost.",
+    MEDIA: "Audio/Video: a transcription. It stops partway.",
+    ARTICLES: "Articles: a run. The articles already saved stay, and running again skips them.",
+    TELEGRAM: "Telegram: a channel run. What was saved stays, and the next run continues where it stopped.",
+}
+
 
 class OcrWindow(Adw.ApplicationWindow):
     """The application window: a header with the tab switcher and main menu above the five tabs.
@@ -438,21 +447,32 @@ class OcrWindow(Adw.ApplicationWindow):
         )
         return True  # Block the close until the dialog is answered.
 
-    def _running_job(self) -> tuple[str, str] | None:
-        """Return the heading and the text to tell the user about the job that quitting would interrupt.
-
-        None when there is none.
-        """
+    def _running_jobs(self) -> list[tuple[str, str, str]]:
+        """Every job that quitting would interrupt, as (tool, heading, text). The five tools can all be at work."""
+        jobs = []
         if self._pdf_tab.is_running():
-            return "Extraction still running", _PDF_RUNNING_BODY
-        if self._media_tab.is_running():
-            return "Extraction still running", _MEDIA_RUNNING_BODY
+            jobs.append((PDF, "Extraction still running", _PDF_RUNNING_BODY))
         if self._image_tab.is_busy():
-            return "Extraction still running", _IMAGE_RUNNING_BODY
-        web_body = self._web.running_job()
-        if web_body is not None:
-            return "Job still running", web_body
-        return None
+            jobs.append((IMAGE, "Extraction still running", _IMAGE_RUNNING_BODY))
+        if self._media_tab.is_running():
+            jobs.append((MEDIA, "Extraction still running", _MEDIA_RUNNING_BODY))
+        jobs += [(tab, "Job still running", body) for tab, body in self._web.running_jobs()]
+        return jobs
+
+    def _running_job(self) -> tuple[str, str] | None:
+        """Return the heading and the text to tell the user about what quitting would interrupt.
+
+        A single job is described in full. When several tools are at work, the text lists all of them, so that the
+        user is not told about one and surprised by the others. None when nothing is running.
+        """
+        jobs = self._running_jobs()
+        if not jobs:
+            return None
+        if len(jobs) == 1:
+            _tool, heading, body = jobs[0]
+            return heading, body
+        lines = "\n".join(f"\u2022 {_RUNNING_LINES[tool]}" for tool, _heading, _body in jobs)
+        return "Jobs still running", f"Quitting now stops all of these partway:\n\n{lines}"
 
     def _quit(self) -> None:
         self._web.cancel()
