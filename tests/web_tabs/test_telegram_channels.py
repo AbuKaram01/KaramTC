@@ -194,3 +194,21 @@ def test_the_default_place_is_the_data_folder_of_the_user():
     assert ChannelStore()._path == data_dir() / "telegram_channels.json"
     assert isinstance(ChannelStore()._path, Path)
     assert ChannelProfile  # the entry type is the one the module exports
+
+
+def test_a_list_that_could_not_be_written_leaves_the_last_good_one(tmp_path, monkeypatch):
+    import web.telegram.channels as channels_module
+
+    store = ChannelStore(tmp_path / "channels.json")
+    good = [new_profile("newsroom")]
+    store.save(good)
+
+    def fails(path, content, encoding="utf-8"):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(channels_module, "write_atomically", fails)
+    with pytest.raises(OSError):
+        store.save([new_profile("other")])
+    monkeypatch.undo()
+    assert store.load() == good
+    assert [path.name for path in tmp_path.iterdir()] == ["channels.json"]

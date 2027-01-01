@@ -7,6 +7,9 @@ from pathlib import Path
 
 from gi.repository import Adw, Gtk
 
+import pending
+from tools import ARTICLES
+
 from ...config import AppConfig
 from ...core import ScrapeStatus
 from ...core.history import ArticleHistory, HistoryEntry, new_entry
@@ -53,6 +56,20 @@ class ArticlesTab(Adw.Bin):
         self._form.set_fields(entry.urls, Path(entry.output_dir))
         return True
 
+    def restore_interrupted(self, job: dict) -> bool:
+        """Put the links of a job that a power cut (or a quit) ended back in the form. Not while a job is running.
+
+        Running it again skips the articles that were saved already, so nothing is fetched twice.
+        """
+        urls, folder = job.get("urls"), job.get("output_dir")
+        if self._worker is not None or not isinstance(folder, str) or not isinstance(urls, list):
+            return False
+        urls = [url for url in urls if isinstance(url, str)]
+        if not urls:
+            return False
+        self._form.set_fields(urls, Path(folder))
+        return True
+
     # --- Running a job ---
 
     def _on_action_clicked(self) -> None:
@@ -66,6 +83,9 @@ class ArticlesTab(Adw.Bin):
         if request is None:
             return
         self._request = request
+        # Noted for as long as the job lasts: a note still there at the next start means a power cut (or a quit)
+        # ended it, and its links are put back in the form (what was saved already is skipped when it runs again).
+        pending.begin(ARTICLES, {"urls": list(request.urls), "output_dir": str(request.output_dir)})
         self._form.set_busy(True)
         self._results.start()
         show_stop(self._action_button)
@@ -81,6 +101,7 @@ class ArticlesTab(Adw.Bin):
         cancelled = self._worker.cancelled
         headline = finish_headline(cancelled, error)
         self._worker = None
+        pending.finish(ARTICLES)
         self._form.set_busy(False)
         show_start(self._action_button)
         self._results.finish(headline)

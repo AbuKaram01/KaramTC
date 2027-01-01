@@ -199,8 +199,11 @@ def speech_model_status() -> ModelStatus:
 
 
 def speech_resume_enabled() -> bool:
-    """Return whether interrupted transcriptions continue where they stopped instead of starting over."""
-    return bool(app_settings.get(SPEECH_RESUME, False))
+    """Return whether interrupted transcriptions continue where they stopped instead of starting over.
+
+    On unless the user turned it off: after a power cut the transcription has to be able to go on from what it had.
+    """
+    return bool(app_settings.get(SPEECH_RESUME, True))
 
 
 def window_size() -> tuple[int, int]:

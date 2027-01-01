@@ -22,14 +22,21 @@ from core.media.journal import TranscriptJournal
 from core.media.segments import Segment
 from history_store import LocalHistory, new_local_entry
 from providers import tesseract
+from providers.tesseract import program as tesseract_program
 from providers.ocr_types import OcrOptions, OcrResult
 from providers.registry import run_ocr
 from tools import IMAGE, MEDIA, PDF, TOOLS
 
 
+# Where Textrium's own copy of Tesseract is (the full Windows install has one in the data folder). Looked up now,
+# before a test moves the data folder somewhere empty, so that the tests that need Tesseract still find it.
+_OWN_TESSERACT_FOLDERS = tesseract_program.bundled_candidates()
+
+
 @pytest.fixture(autouse=True)
 def isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "_config_dir", lambda: str(tmp_path / "cfg"))
+    monkeypatch.setattr(tesseract_program, "bundled_candidates", lambda: _OWN_TESSERACT_FOLDERS)
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     settings._unsaved.clear()
     yield
@@ -241,6 +248,7 @@ def test_the_history_of_one_tool_can_be_written_by_several_threads_at_once(tmp_p
 
 
 def test_all_five_tools_have_a_place_to_save_that_is_their_own():
+    pytest.importorskip("gi")  # the histories are built by the part of the program that needs GTK
     from ui.histories import build_histories
 
     histories = build_histories()

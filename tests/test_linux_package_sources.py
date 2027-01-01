@@ -36,6 +36,12 @@ def test_every_source_folder_of_the_program_travels_in_the_linux_packages():
     assert folders <= packaged, folders - packaged
 
 
+def test_every_module_beside_main_py_travels_in_the_linux_packages_but_the_windows_one():
+    packaged = packaged_entries((ROOT / "packaging/build.sh").read_text(encoding="utf-8"), "PROJECT_ROOT")
+    modules = {path.name for path in SOURCES.glob("*.py")} - {"winsupport.py"}
+    assert modules <= packaged, modules - packaged
+
+
 def test_the_program_imports_from_only_what_the_linux_packages_carry(tmp_path):
     pytest.importorskip("gi")
     packaged = packaged_entries((ROOT / "packaging/build.sh").read_text(encoding="utf-8"), "PROJECT_ROOT")

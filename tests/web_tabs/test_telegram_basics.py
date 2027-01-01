@@ -296,3 +296,21 @@ def test_a_filter_that_cannot_be_read_covers_nothing(tmp_path, damaged):
 def test_a_filter_covers_another_when_it_let_through_everything_the_other_would(have, wanted, covered):
     assert have.covers(wanted) is covered
 
+
+
+def test_a_state_that_could_not_be_written_leaves_the_last_good_one(tmp_path, monkeypatch):
+    import web.telegram.state as state_module
+
+    store = StateStore(tmp_path)
+    good = ChannelState(PartState("/t.txt", 40), PartState("/files", 38), {})
+    store.save("1", good)
+
+    def fails(path, content, encoding="utf-8"):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(state_module, "write_atomically", fails)
+    with pytest.raises(OSError):
+        store.save("1", ChannelState(PartState("/t.txt", 99), PartState("/files", 99), {}))
+    monkeypatch.undo()
+    assert store.load("1") == good
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["1.json"]

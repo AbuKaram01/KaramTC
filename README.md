@@ -18,6 +18,8 @@ on your computer.
   sites and channels you name.
 * **Hybrid PDF extraction:** Pages with a real text layer are read
   directly, instantly and exactly. Only scanned pages go through OCR.
+* **Safe against power loss:** Finished work is forced onto the disk as it is
+  made, and what a power cut interrupted is offered again at the next start.
 * **Resumable:** A stopped PDF, transcription or archive continues where
   it left off. Safe for large scanned books.
 * **Polite to websites:** `robots.txt` is honored and requests are paced.

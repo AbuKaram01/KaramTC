@@ -49,3 +49,57 @@ def test_unwritable_settings_still_apply_for_the_session(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "_config_dir", lambda: str(blocker / "sub"))
     settings.set("k", "v")
     assert settings.get("k", "") == "v"
+
+
+def test_a_read_that_is_refused_never_sets_a_good_file_aside(isolated_settings, monkeypatch):
+    """On Windows a read that meets the moment of a replacement is refused; the file is fine and must stay."""
+    settings.set("seed", 1)
+    real_open = open
+
+    def refused(*args, **kwargs):
+        raise PermissionError("in use by another process")
+
+    with monkeypatch.context() as refusing:
+        refusing.setattr(settings, "open", refused, raising=False)
+        assert settings.load() == {}                  # nothing could be read, so nothing is claimed
+    assert not isolated_settings.with_name(isolated_settings.name + ".corrupt").exists()
+    assert json.loads(real_open(isolated_settings, encoding="utf-8").read()) == {"seed": 1}
+    assert settings.get("seed", 0) == 1
+
+
+def test_a_read_that_is_refused_for_a_moment_is_tried_again_where_that_happens(isolated_settings, monkeypatch):
+    settings.set("seed", 7)
+    real_open, refusals = open, []
+
+    def refused_twice(*args, **kwargs):
+        if len(refusals) < 2:
+            refusals.append(1)
+            raise PermissionError("in use by another process")
+        return real_open(*args, **kwargs)
+
+    monkeypatch.setattr(settings, "open", refused_twice, raising=False)
+    monkeypatch.setattr(settings, "_retries_reads", lambda: True)
+    monkeypatch.setattr(settings, "_READ_WAIT", 0)
+    assert settings.get("seed", 0) == 7
+    assert len(refusals) == 2
+
+
+def test_a_reader_never_meets_the_file_in_the_middle_of_its_replacement(isolated_settings):
+    import threading
+
+    settings.set("seed", 0)
+    stop, misses = threading.Event(), []
+
+    def reader():
+        while not stop.is_set():
+            if settings.load().get("seed") != 0:
+                misses.append(1)
+
+    thread = threading.Thread(target=reader, daemon=True)
+    thread.start()
+    for number in range(80):
+        settings.set(f"key{number}", number)
+    stop.set()
+    thread.join(5)
+    assert misses == []
+    assert not isolated_settings.with_name(isolated_settings.name + ".corrupt").exists()

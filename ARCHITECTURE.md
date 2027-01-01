@@ -17,7 +17,7 @@ flowchart TD
 
 `core/`, `providers/` and the engines in `web/core` and `web/telegram`
 import no GTK, so they run in tests and scripts. `config.py`, `settings.py`,
-`tools.py` and `history_store.py` sit under every layer. `web/` is self-contained: its own
+`tools.py`, `history_store.py`, `atomic_file.py` and `pending.py` sit under every layer. `web/` is self-contained: its own
 engine, archiver and front-end (`web/gui`); `ui/` only mounts its tabs.
 
 ## Layout
@@ -29,6 +29,8 @@ src/
 ├── settings.py      settings.json: atomic writes, read-through
 ├── tools.py         The five tools (pdf, image, media, articles, telegram) and their labels
 ├── history_store.py One JSON history file per tool: atomic writes, newest first
+├── atomic_file.py   Write a file whole or not at all (temp file, fsync, replace)
+├── pending.py       A note per tool of the job it is in the middle of (found again after a power cut)
 ├── winsupport.py    Windows start-up: VC++ runtime, GTK runtime, logging
 ├── ui/              Main window, PDF / Image / Audio-Video tabs, dialogs
 ├── core/
@@ -111,8 +113,21 @@ continue, or restart only the part whose settings changed.
 * **Resume without trust.** A saved record that no longer matches its
   input is discarded, never half-used. A resumed PDF job keeps the
   settings it started with.
-* **Atomic writes.** Temporary file, then `os.replace`. Downloads use
-  `.part` files. A damaged JSON file is set aside.
+* **Atomic writes.** `atomic_file.write_atomically`: a temporary file of the
+  writer's own, forced onto the disk, then `os.replace`, then the folder is
+  synced. Downloads use `.part` files that are synced before they get their
+  real name. A damaged JSON file is set aside; one that the system refuses
+  for a moment (Windows) is not damaged and is left alone or tried again.
+* **Power loss.** What each tool has finished is on the disk, and what it was
+  in the middle of is offered again at the next start. PDF keeps a progress
+  file and the text of every page; Audio/Video syncs every segment to its
+  journal and goes on from it by default; Articles writes each article whole;
+  Telegram syncs the text before the progress that says it was written, and
+  each download before its name; Image keeps a result that was not saved.
+  `pending.py` holds one note per tool while a job runs and removes it when
+  the job ends in any way the program saw. A note found at start means a cut,
+  a crash or "Quit anyway": the window asks each tool to put back what it
+  can (`restore_interrupted`) and shows one message.
 * **One provider contract.** The UI builds `OcrOptions` from the saved OCR
   choices of a tool (`pdf_ocr_*`, `image_ocr_*`; a tool that never chose
   reads the older shared `ocr_*` name), so another OCR engine needs no UI
@@ -144,6 +159,7 @@ Windows, below a folder named after the application id.
 | `telegram/` | data | Session and per-channel state |
 | `telegram_channels.json` | data | The channel list |
 | `transcripts/` | data | Transcription journals |
+| `pending/` | data | The note of each job in progress, and the Image result not saved yet |
 | `tessdata/<tier>/` | data | OCR language data |
 | speech models | data, or a folder you choose | Whisper models |
 | `browsers/` | install folder, else data | Downloaded Chromium |

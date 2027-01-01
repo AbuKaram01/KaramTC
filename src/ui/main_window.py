@@ -17,6 +17,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
+import pending
 import settings as app_settings
 from config import APP_NAME
 from providers.tesseract import is_installed
@@ -64,6 +65,10 @@ _IMAGE_RUNNING_BODY = (
     "that result \u2014 it hasn't been saved anywhere yet."
 )
 _MEDIA_RUNNING_BODY = (
+    "A recording is still being transcribed. The text so far is saved as it goes, so it can be picked up "
+    "again next time \u2014 but quitting now stops it partway."
+)
+_MEDIA_RUNNING_BODY_NO_RESUME = (
     "A recording is still being transcribed. Quitting now stops it "
     "partway \u2014 turn on \u201cContinue interrupted transcriptions\u201d in "
     "Audio/Video Settings to pick it up again next time."
@@ -73,7 +78,7 @@ _MEDIA_RUNNING_BODY = (
 _RUNNING_LINES = {
     PDF: "PDF: an extraction. Progress is saved, so it can be resumed next time.",
     IMAGE: "Image: a text extraction. Its result is not saved anywhere yet and would be lost.",
-    MEDIA: "Audio/Video: a transcription. It stops partway.",
+    MEDIA: "Audio/Video: a transcription. The text so far is saved, so it can be picked up again next time.",
     ARTICLES: "Articles: a run. The articles already saved stay, and running again skips them.",
     TELEGRAM: "Telegram: a channel run. What was saved stays, and the next run continues where it stopped.",
 }
@@ -120,6 +125,7 @@ class OcrWindow(Adw.ApplicationWindow):
         self.connect("map", self._on_map)
         self._tesseract_installed = is_installed()
         self._select_tab(self._remembered_tab(), remember=False)
+        self._recover_interrupted_jobs()
         # Connected last, so restoring the window above doesn't count as the user changing it.
         for signal in ("notify::default-width", "notify::default-height", "notify::maximized"):
             self.connect(signal, self._on_window_state_changed)
@@ -127,6 +133,42 @@ class OcrWindow(Adw.ApplicationWindow):
     def show_toast(self, message: str) -> None:
         """Show *message* as a toast over the window content."""
         dialogs.show_toast(self._toast_overlay, message)
+
+    # --- What a power cut (or a quit in the middle of a job) interrupted ---
+
+    def _recover_interrupted_jobs(self) -> None:
+        """Offer again the jobs the last run of the program was in the middle of when it ended without finishing them.
+
+        Every tool notes its job on the disk while it runs and takes the note away when the job ends in any way the
+        program saw (done, failed, stopped). A note that is still there belongs to a job that a power cut, a crash or
+        "Quit anyway" ended. Each tool puts back what it can (the book or the recording with its Resume banner, the
+        links in the form, the text of an image that was not saved), and one toast tells the user which tools have
+        something to go on with.
+        """
+        tabs = {PDF: self._pdf_tab, IMAGE: self._image_tab, MEDIA: self._media_tab}
+        restored = []
+        for tool in TOOLS:
+            job = pending.interrupted(tool)
+            # The Image tab also keeps a result that was not saved, which needs no note to be found.
+            if job is None and tool != IMAGE:
+                continue
+            # The Articles and Telegram tabs are built when first opened; one is built now only because there is
+            # something to put back in it.
+            tab = tabs.get(tool) or self._web.ensure(tool)
+            if tab is not None and tab.restore_interrupted(job):
+                restored.append(tool)
+            # The note has done its work: the tool shows the rest (its own banner, the filled form). Left there it
+            # would be offered again at every start until a new job of that tool ended.
+            pending.finish(tool)
+        if not restored:
+            return
+        names = ", ".join(label(tool) for tool in restored)
+        first = restored[0]
+        dialogs.show_toast(
+            self._toast_overlay,
+            f"The last session ended in the middle of work: {names}. What was saved is kept.",
+            timeout=0, button=("Show", lambda: self._select_tab(first)),
+        )
 
     # --- Construction ---
 
@@ -455,7 +497,8 @@ class OcrWindow(Adw.ApplicationWindow):
         if self._image_tab.is_busy():
             jobs.append((IMAGE, "Extraction still running", _IMAGE_RUNNING_BODY))
         if self._media_tab.is_running():
-            jobs.append((MEDIA, "Extraction still running", _MEDIA_RUNNING_BODY))
+            body = _MEDIA_RUNNING_BODY if saved_settings.speech_resume_enabled() else _MEDIA_RUNNING_BODY_NO_RESUME
+            jobs.append((MEDIA, "Extraction still running", body))
         jobs += [(tab, "Job still running", body) for tab, body in self._web.running_jobs()]
         return jobs
 

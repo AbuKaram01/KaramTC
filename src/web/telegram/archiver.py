@@ -33,6 +33,8 @@ from pathlib import Path
 from telethon import errors
 from telethon.tl.types import MessageMediaDocument, MessageMediaPhoto
 
+from atomic_file import fsync_file
+
 from .channel import ChannelError, parse_channel
 from .formatting import format_message, human_size, message_link
 from .models import ArchiveEvent, ArchiveResult, ArchiveSettings, ArchiveStats, EventKind, Outcome
@@ -314,7 +316,7 @@ class Archiver:
             self._text.write(format_message(message, message_link(self._entity, message.id)))
             self._texts += 1
             if self._texts % TEXT_FLUSH_EVERY == 0:
-                self._text.flush()
+                self._flush_text()
 
         is_file = isinstance(message.media, (MessageMediaPhoto, MessageMediaDocument))
         if settings.mode.saves_files and is_file and message.id > self._files_mark:
@@ -389,6 +391,9 @@ class Archiver:
         part = path.with_name(path.name + ".part")
         try:
             await self._fetch(message, media, part)
+            # Onto the disk before it gets its real name: a file with its final name is taken as whole on the next
+            # run, so a power cut must not leave one whose content never reached the disk.
+            await asyncio.to_thread(fsync_file, part)
             os.replace(part, path)
         except asyncio.CancelledError:
             part.unlink(missing_ok=True)
@@ -478,14 +483,23 @@ class Archiver:
 
     def _close_text(self) -> None:
         if self._text is not None:
-            self._text.flush()
+            self._flush_text()
             self._text.close()
             self._text = None
 
+    def _flush_text(self) -> None:
+        """Push the texts written so far all the way onto the disk, not only out of this program's buffer."""
+        if self._text is None:
+            return
+        self._text.flush()
+        try:
+            os.fsync(self._text.fileno())
+        except (OSError, ValueError):
+            pass  # a file the system cannot sync (or one already closed) keeps what it got
+
     def _checkpoint(self) -> None:
         """Remember how far the archive has got. The text is flushed first, so the progress never gets ahead of it."""
-        if self._text is not None:
-            self._text.flush()
+        self._flush_text()
         settings, state = self._settings, self._state
         if settings.mode.saves_text:
             state.text.done = max(state.text.done, self._last_id)

@@ -72,6 +72,7 @@ _package_files() {
     install -d "$pkgdir/opt/textrium"
     cp -r "$root/src/main.py" "$root/src/config.py" "$root/src/settings.py" \
           "$root/src/tools.py" "$root/src/history_store.py" \
+          "$root/src/atomic_file.py" "$root/src/pending.py" \
           "$root/src/core" "$root/src/providers" "$root/src/ui" "$root/src/web" \
           "$pkgdir/opt/textrium/"
     find "$pkgdir/opt/textrium" -name '__pycache__' -type d -prune -exec rm -rf {} +

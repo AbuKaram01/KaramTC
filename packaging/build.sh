@@ -74,6 +74,7 @@ build_payload() {
     mkdir -p "$payload/opt/textrium"
     cp -r "$PROJECT_ROOT/src/main.py" "$PROJECT_ROOT/src/config.py" "$PROJECT_ROOT/src/settings.py" \
           "$PROJECT_ROOT/src/tools.py" "$PROJECT_ROOT/src/history_store.py" \
+          "$PROJECT_ROOT/src/atomic_file.py" "$PROJECT_ROOT/src/pending.py" \
           "$PROJECT_ROOT/src/core" "$PROJECT_ROOT/src/providers" "$PROJECT_ROOT/src/ui" "$PROJECT_ROOT/src/web" \
           "$payload/opt/textrium/"
     find "$payload/opt/textrium" -name "__pycache__" -type d -exec rm -rf {} + 2>/dev/null || true

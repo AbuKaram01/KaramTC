@@ -14,6 +14,8 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 
+from atomic_file import write_atomically
+
 from ..core.paths import data_dir
 from .channel import ChannelError, parse_channel
 from .formats import TypeSelection, read_typed
@@ -148,11 +150,8 @@ class ChannelStore:
 
     def save(self, profiles: list[ChannelProfile]) -> None:
         """Write the list so that a failure half way leaves the old file. Raises ``OSError`` when it cannot."""
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self._path.with_name(self._path.name + ".tmp")
         saved = {"version": _VERSION, "channels": [_saved(profile) for profile in profiles]}
-        temporary.write_text(json.dumps(saved, indent=2, ensure_ascii=False), encoding="utf-8")
-        os.replace(temporary, self._path)
+        write_atomically(self._path, json.dumps(saved, indent=2, ensure_ascii=False))
 
     def _set_aside(self) -> None:
         try:

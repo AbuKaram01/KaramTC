@@ -24,7 +24,9 @@ import functools
 import json
 import os
 import threading
+import time
 
+from atomic_file import replace_file
 from config import APP_ID, fallback_base_dir
 
 SETTINGS_FILE_NAME = "settings.json"
@@ -32,6 +34,16 @@ SETTINGS_FILE_NAME = "settings.json"
 # Held by every write, so that the read-change-write of one cannot interleave with that of another (the tools
 # save settings from their own threads). Re-entrant because set() calls load() and save() while holding it.
 _write_lock = threading.RLock()
+
+# Held for as short a time as it takes to read the file, and for as short a time as it takes to replace it, so that a
+# reader and a writer of this program never touch the file in the same instant. (Windows fails a read that meets the
+# moment of the replacement. That read is not "a damaged file": it must never make the file be set aside.)
+_file_lock = threading.Lock()
+
+# A read that fails with "access denied" on Windows is tried again a few times: another program (a backup, an
+# antivirus scan, a second copy of this one) may have the file for a moment.
+_READ_ATTEMPTS = 4
+_READ_WAIT = 0.01  # seconds, times the number of the attempt
 
 # Values that could not be written to disk (read-only home, full disk, ...).
 # They are still honoured for the rest of the session. Otherwise a choice the user just made would silently not take
@@ -64,18 +76,13 @@ def _quarantine(path: str) -> None:
 
     This keeps the next write from silently destroying data the user may want to recover.
     """
-    with contextlib.suppress(OSError):
+    with _file_lock, contextlib.suppress(OSError):
         os.replace(path, path + ".corrupt")
 
 
-def _is_readable(path: str) -> bool:
-    """Return True if the first byte of *path* can be read."""
-    try:
-        with open(path, "rb") as settings_file:
-            settings_file.read(1)
-        return True
-    except OSError:
-        return False
+def _retries_reads() -> bool:
+    """Whether a read that was refused is tried again (Windows, where the file is refused for a moment)."""
+    return os.name == "nt"
 
 
 def _read_saved_settings(path: str) -> dict | None:
@@ -85,24 +92,29 @@ def _read_saved_settings(path: str) -> dict | None:
         {} if there are none or the file is damaged (it is set aside first), or None if the file exists but cannot
         be read right now (it is then left alone).
     """
-    try:
-        with open(path, encoding="utf-8") as settings_file:
-            loaded = json.load(settings_file)
-    except FileNotFoundError:
-        return {}
-    except (OSError, ValueError):
-        # OSError: unreadable right now. ValueError: not valid JSON (hand-edited or damaged); keep a copy before it
-        # is overwritten.
-        if not os.path.exists(path):
+    for attempt in range(1, _READ_ATTEMPTS + 1):
+        try:
+            with _file_lock, open(path, encoding="utf-8") as settings_file:
+                loaded = json.load(settings_file)
+        except FileNotFoundError:
             return {}
-        if not _is_readable(path):
+        except ValueError:
+            # Not valid JSON (hand-edited or damaged): keep a copy before it is overwritten.
+            _quarantine(path)
+            return {}
+        except OSError:
+            # Unreadable right now. Never a reason to set the file aside: it may be perfectly good.
+            if not os.path.exists(path):
+                return {}
+            if _retries_reads() and attempt < _READ_ATTEMPTS:
+                time.sleep(_READ_WAIT * attempt)
+                continue
             return None
+        if isinstance(loaded, dict):
+            return loaded
         _quarantine(path)
         return {}
-    if isinstance(loaded, dict):
-        return loaded
-    _quarantine(path)
-    return {}
+    return None
 
 
 def load() -> dict:
@@ -130,7 +142,8 @@ def save(data: dict) -> bool:
                 json.dump(data, temp_file, ensure_ascii=False, indent=2)
                 temp_file.flush()
                 os.fsync(temp_file.fileno())
-            os.replace(temp_path, path)
+            with _file_lock:
+                replace_file(temp_path, path)
         return True
     except Exception:
         with contextlib.suppress(OSError):

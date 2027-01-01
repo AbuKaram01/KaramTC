@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import os
 import threading
+import time
 import uuid
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
@@ -27,7 +28,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Generic, TypeVar
 
+from atomic_file import replace_file
 from config import history_dir
+
+# A read that the system refuses (Windows, while another program has the file) is tried again a few times.
+_READ_ATTEMPTS = 4
+_READ_WAIT = 0.01  # seconds, times the number of the attempt
 
 OUTCOMES = ("done", "stopped", "error")
 DEFAULT_HISTORY_LIMIT = 200
@@ -82,27 +88,46 @@ class JsonHistory(Generic[E]):
 
     def entries(self) -> list[E]:
         """Every entry, the newest first. A damaged file is set aside and gives an empty history."""
+        return self._read() or []
+
+    def _read(self) -> list[E] | None:
+        """Every entry, or None when the file cannot be read right now (it is then left alone, and not written over).
+
+        Only a file whose content is not a history is set aside; one that is refused for a moment (Windows, while
+        another program has it) is a good file and stays.
+        """
         with self._lock:
-            try:
-                data = json.loads(self._path.read_text(encoding="utf-8"))
-                if not isinstance(data, list):
-                    raise ValueError("not a list")
-            except FileNotFoundError:
-                return []
-            except (OSError, ValueError):
-                self._set_aside()
-                return []
-            found = [entry for entry in map(self._parse, data) if entry is not None]
-            return sorted(found, key=lambda entry: entry.started_at, reverse=True)
+            for attempt in range(1, _READ_ATTEMPTS + 1):
+                try:
+                    data = json.loads(self._path.read_text(encoding="utf-8"))
+                    if not isinstance(data, list):
+                        raise ValueError("not a list")
+                except FileNotFoundError:
+                    return []
+                except ValueError:
+                    self._set_aside()
+                    return []
+                except OSError:
+                    if os.name == "nt" and attempt < _READ_ATTEMPTS:
+                        time.sleep(_READ_WAIT * attempt)
+                        continue
+                    return None
+                found = [entry for entry in map(self._parse, data) if entry is not None]
+                return sorted(found, key=lambda entry: entry.started_at, reverse=True)
+            return None
 
     def add(self, entry: E, keep: int) -> None:
         """Add an entry and drop the oldest ones beyond ``keep``."""
         with self._lock:
-            self._write([entry, *self.entries()][:keep])
+            entries = self._read()
+            if entries is not None:
+                self._write([entry, *entries][:keep])
 
     def delete(self, entry_id: str) -> None:
         with self._lock:
-            self._write([entry for entry in self.entries() if entry.id != entry_id])
+            entries = self._read()
+            if entries is not None:
+                self._write([entry for entry in entries if entry.id != entry_id])
 
     def clear(self) -> None:
         with self._lock:
@@ -112,7 +137,7 @@ class JsonHistory(Generic[E]):
         """Replace the entry with this id by ``change(entry)``. Returns False when there is no such entry (it was
         forgotten, or pushed out by newer ones)."""
         with self._lock:
-            entries = self.entries()
+            entries = self._read() or []
             for position, entry in enumerate(entries):
                 if entry.id == entry_id:
                     entries[position] = change(entry)
@@ -128,7 +153,7 @@ class JsonHistory(Generic[E]):
             handle.write(saved)
             handle.flush()
             os.fsync(handle.fileno())  # on the disk before the old file is replaced: a power cut keeps one of them
-        os.replace(temporary, self._path)
+        replace_file(temporary, self._path)
 
     def _set_aside(self) -> None:
         try:

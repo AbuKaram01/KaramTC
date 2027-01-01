@@ -17,13 +17,16 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gio, GLib, Gtk
 
+import pending
 import settings as app_settings
+from atomic_file import write_atomically
 from config import PDF_SUPPORTED_EXT, PROVIDER_TESSERACT, SUPPORTED_EXT, SUPPORTED_MIME
 from history_store import LocalHistory, new_local_entry
 from providers.registry import run_ocr
 from tools import IMAGE
 from ui import dialogs, file_dialogs, saved_settings
 from ui.image_tab.form import ImageForm
+from ui.image_tab import recovery
 from ui.image_tab.preview import build_preview_texture
 from ui.image_tab.result_view import ImageResultView
 
@@ -109,6 +112,30 @@ class ImageTab(Gtk.Stack):
         self._set_image(entry.source)
         return True
 
+    def restore_interrupted(self, job: dict | None) -> bool:
+        """Bring back what a power cut (or a quit) took from the tab: a result that was not saved, or an image that
+        was being read. *job* is the note of the reading that was under way, if there was one.
+
+        Returns whether something was brought back. Not while a reading is running.
+        """
+        if self._extracting:
+            return False
+        kept = recovery.load()
+        if kept is not None:
+            if os.path.isfile(kept.image):
+                self._select_image(kept.image)
+            else:
+                self._image_path = kept.image
+            self._searchable_pdf = kept.pdf
+            self._result.show_result(kept.text, bool(kept.pdf), kept.confidence)
+            self.set_visible_child_name(_RESULT)
+            return True
+        image = job.get("image") if job else None
+        if isinstance(image, str) and os.path.isfile(image):
+            self._select_image(image)
+            return True
+        return False
+
     # --- Choosing an image ---
 
     def _on_drop(self, _target, value, _x, _y) -> bool:
@@ -142,6 +169,7 @@ class ImageTab(Gtk.Stack):
         self._on_choose_image()
 
     def _reset(self) -> None:
+        recovery.drop()
         self._image_path = None
         self._searchable_pdf = None
         self._entry_id = None
@@ -149,6 +177,10 @@ class ImageTab(Gtk.Stack):
         self.set_visible_child_name(_FORM)
 
     def _set_image(self, path: str) -> None:
+        recovery.drop()  # a result that was kept belongs to the image that is being replaced
+        self._select_image(path)
+
+    def _select_image(self, path: str) -> None:
         self._image_path = path
         self._searchable_pdf = None
         self._entry_id = None
@@ -182,6 +214,8 @@ class ImageTab(Gtk.Stack):
         self._extracting = True
         self._job_image = self._image_path
         self._entry_id = None
+        recovery.drop()
+        pending.begin(IMAGE, {"image": self._image_path})
         self._on_busy_changed()
         self._form.set_extract_enabled(False)
         self._form.show_progress(True)
@@ -210,6 +244,7 @@ class ImageTab(Gtk.Stack):
 
     def _on_ocr_done(self, result, error: str | None) -> bool:
         self._extracting = False
+        pending.finish(IMAGE)
         self._on_busy_changed()
         self._form.show_progress(False)
         self._form.set_extract_enabled(True)
@@ -222,6 +257,8 @@ class ImageTab(Gtk.Stack):
             self._record("done", "No text found")
         else:
             self._searchable_pdf = result.pdf_bytes
+            # Kept until the user saves it: the text is what the reading produced, and a power cut must not take it.
+            recovery.keep(self._job_image or self._image_path or "", result.text, result.confidence, result.pdf_bytes)
             self._result.show_result(result.text, bool(result.pdf_bytes), result.confidence)
             self.set_visible_child_name(_RESULT)
             self._record("done", _describe_result(result))
@@ -269,8 +306,9 @@ class ImageTab(Gtk.Stack):
         )
 
     def _write_text(self, path: str) -> None:
-        if self._write_file(path, "w", self._result.text, "File saved successfully \u2713", encoding="utf-8"):
+        if self._write_file(path, self._result.text, "File saved successfully \u2713"):
             self._remember_saved_file(path)
+            recovery.drop()  # what was kept for a power cut is on the disk where the user wanted it now
 
     def _on_save_pdf(self, *_) -> None:
         if not self._searchable_pdf:
@@ -282,16 +320,17 @@ class ImageTab(Gtk.Stack):
         )
 
     def _write_pdf(self, path: str) -> None:
-        if self._write_file(path, "wb", self._searchable_pdf, "Searchable PDF saved \u2713"):
+        if self._write_file(path, self._searchable_pdf, "Searchable PDF saved \u2713"):
             self._remember_saved_file(path)
+            recovery.drop()
 
     def _write_file(
-        self, path: str, mode: str, content, success_message: str, encoding: str | None = None,
+        self, path: str, content: str | bytes, success_message: str,
     ) -> bool:
         """Write the file and say so. Returns whether it was written."""
         try:
-            with open(path, mode, encoding=encoding) as output_file:
-                output_file.write(content)
+            # Whole or not at all: a power cut in the middle must not leave half a file where a good one may have been.
+            write_atomically(path, content)
         except OSError as exc:
             dialogs.show_error_dialog(self.get_root(), str(exc))
             return False

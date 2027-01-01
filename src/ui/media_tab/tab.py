@@ -19,6 +19,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gio, GLib, Gtk
 
+import pending
 import settings as app_settings
 from core.media import (
     MEDIA_EXTENSIONS, MediaReadError, TranscriptionCancelledError, format_clock, language_name, probe_media,
@@ -219,6 +220,12 @@ class MediaTab(Adw.Bin):
 
     def _set_running(self, running: bool) -> None:
         self._is_running = running
+        if running and self._job is not None:
+            # Noted for as long as the job lasts: a note still there at the next start means the power went (or the
+            # program was quit) in the middle of it, and the recording is offered again with the text saved so far.
+            pending.begin(MEDIA, {"media": self._job[0], "output_path": self._job[1]})
+        elif not running:
+            pending.finish(MEDIA)
         if self._on_running_changed:
             self._on_running_changed()
 
@@ -263,6 +270,17 @@ class MediaTab(Adw.Bin):
         self._file_row.set_subtitle(self._describe_media(path, info))
         self._output_folder.reload()
         self._set_mode(_MODE_SELECT)
+
+    def restore_interrupted(self, job: dict) -> bool:
+        """Open again the recording of a transcription that a power cut (or a quit) ended, so that it can go on.
+
+        Returns whether the recording was opened: not when something is running already or the file is gone.
+        """
+        path = job.get("media")
+        if self._is_running or not isinstance(path, str) or not os.path.isfile(path):
+            return False
+        self._set_media(path)
+        return self._media_path == path
 
     @staticmethod
     def _describe_media(path: str, info) -> str:

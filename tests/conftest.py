@@ -30,7 +30,8 @@ def empty_data_folder(monkeypatch, tmp_path_factory):
     anything else. On a machine where it is installed (the windows-full-install job) that real copy would leak into
     every test that asks which program runs. A test that needs a copy sets its own XDG_DATA_HOME, as the tests of
     providers.tesseract.program do."""
-    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path_factory.getbasetemp() / "empty-data-home"))
+    # A folder for each test: what one test leaves there (a note of a job in progress, a history) must not reach the next.
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path_factory.mktemp("empty-data-home")))
 
 
 @pytest.fixture

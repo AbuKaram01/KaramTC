@@ -128,8 +128,8 @@ class SpeechSettingsDialog(Adw.PreferencesDialog):
             saved_settings.speech_resume_enabled(),
             lambda switch, _param: app_settings.set(saved_settings.SPEECH_RESUME, switch.get_active()),
             subtitle=(
-                "After Stop or a crash, picks up where it left off instead of starting over. "
-                "Off by default: the join point can occasionally cut or repeat a word"
+                "After Stop, a crash or a power cut, picks up where it left off instead of starting over. "
+                "Turn it off if the join point ever cuts or repeats a word"
             ),
         )
         group.add(row)

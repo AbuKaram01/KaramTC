@@ -5,6 +5,7 @@
 
 import asyncio
 import json
+import os
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -793,3 +794,46 @@ def test_the_words_and_the_period_go_together_and_a_later_run_adds_what_came_aft
     result, events = said(tmp_path, FakeClient(more), text_words=("sale", "free"), since=at(2, 0))
     assert written_numbers_of(tmp_path) == [3, 4, 6] and result.stats.texts == 1
     assert not any(event.kind is EventKind.NOTICE for event in events)
+
+
+# --- A power cut ---
+
+def test_the_text_is_on_the_disk_before_the_progress_says_it_is(tmp_path, monkeypatch):
+    """The progress file must never be ahead of the text: the text is forced onto the disk before it is saved."""
+    import os
+
+    order = []
+    real_fsync, real_save = os.fsync, StateStore.save
+
+    def spy_fsync(descriptor):
+        order.append("fsync")
+        return real_fsync(descriptor)
+
+    def spy_save(self, key, state):
+        order.append("progress")
+        return real_save(self, key, state)
+
+    monkeypatch.setattr(os, "fsync", spy_fsync)
+    monkeypatch.setattr(StateStore, "save", spy_save)
+    archive(tmp_path, FakeClient(numbered(3)), mode=SaveMode.TEXT)
+    assert "progress" in order and "fsync" in order[:order.index("progress")]
+    assert text_of(tmp_path).count("message ") == 3
+
+
+def test_a_download_is_on_the_disk_before_it_gets_its_real_name(tmp_path, monkeypatch):
+    """A file with its real name is taken as whole by the next run, so its content must be on the disk by then."""
+    import web.telegram.archiver as archiver_module
+
+    seen = []
+    real = archiver_module.fsync_file
+
+    def spy(path):
+        final = str(path)[: -len(".part")]
+        seen.append((str(path).endswith(".part"), os.path.exists(final), os.path.getsize(path)))
+        return real(path)
+
+    monkeypatch.setattr(archiver_module, "fsync_file", spy)
+    client = FakeClient([FakeMessage(id=1, media=document_media("report.pdf", size=120))])
+    archive(tmp_path, client, mode=SaveMode.FILES)
+    assert seen == [(True, False, 120)]               # a .part file, not yet renamed, already complete
+    assert files_in(tmp_path) == ["report.pdf"]

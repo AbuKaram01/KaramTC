@@ -142,3 +142,21 @@ def test_the_generic_store_works_for_any_entry_with_an_id_and_a_time(tmp_path):
 def test_every_tool_has_a_readable_name(tool):
     from tools import label
     assert label(tool)
+
+
+def test_a_history_file_that_is_refused_for_a_moment_is_neither_set_aside_nor_written_over(tmp_path, monkeypatch):
+    history = LocalHistory("pdf", tmp_path / "pdf.json")
+    history.add(new_local_entry("/books/a.pdf", "/out", (), "done", ""), 200)
+    path = tmp_path / "pdf.json"
+    before = path.read_text(encoding="utf-8")
+
+    def refused(*args, **kwargs):
+        raise PermissionError("in use by another program")
+
+    with monkeypatch.context() as refusing:
+        refusing.setattr(type(path), "read_text", refused)
+        assert history.entries() == []                 # nothing can be read now ...
+        history.add(new_local_entry("/books/b.pdf", "/out", (), "done", ""), 200)   # ... and nothing is overwritten
+    assert path.read_text(encoding="utf-8") == before
+    assert not (tmp_path / "pdf.json.broken").exists()
+    assert [entry.source for entry in history.entries()] == ["/books/a.pdf"]

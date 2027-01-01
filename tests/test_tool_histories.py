@@ -70,6 +70,7 @@ def running():
 
 
 def test_every_tool_keeps_its_history_in_a_file_of_its_own(tmp_path):
+    pytest.importorskip("gi")  # the histories are built by the part of the program that needs GTK
     from ui.histories import build_histories
 
     histories = build_histories()

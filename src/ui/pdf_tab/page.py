@@ -18,6 +18,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gio, GLib, Gtk
 
+import pending
 import settings as app_settings
 from config import PDF_SUPPORTED_EXT
 from core.book import BookRequest, CancelledError, find_saved_job, pdf_page_count, run_book_extraction
@@ -212,6 +213,12 @@ class PdfTab(Adw.Bin):
     def _set_running(self, running: bool) -> None:
         """Record whether an extraction is running and tell the parent window."""
         self._is_running = running
+        if running and self._job is not None:
+            # Noted on the disk for as long as the job lasts: a note still there at the next start means a power cut
+            # (or a quit in the middle of it) ended it, and the book is offered again with its saved progress.
+            pending.begin(PDF, {"pdf": self._job[0], "output_dir": self._job[1]})
+        elif not running:
+            pending.finish(PDF)
         if self._on_running_changed:
             self._on_running_changed()
 
@@ -286,6 +293,17 @@ class PdfTab(Adw.Bin):
         except OSError:
             return details
         return f"{size_mb:.1f} MB  \u2022  {details}"
+
+    def restore_interrupted(self, job: dict) -> bool:
+        """Open again the book of an extraction that a power cut (or a quit) ended, so that it can be resumed.
+
+        Returns whether the book was opened: not when something is running already or the file is gone.
+        """
+        path = job.get("pdf")
+        if self._is_running or not isinstance(path, str) or not os.path.isfile(path):
+            return False
+        self._set_pdf(path)
+        return self._pdf_path == path
 
     def _on_new_book(self, *_) -> None:
         """Go straight to the file chooser to pick another book.

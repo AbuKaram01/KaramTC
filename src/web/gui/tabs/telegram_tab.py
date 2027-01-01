@@ -10,6 +10,9 @@ from pathlib import Path
 
 from gi.repository import Adw, Gtk
 
+import pending
+from tools import TELEGRAM
+
 from ...config import AppConfig, update_saved_config
 from ...core.history import TelegramHistory, TelegramHistoryEntry
 from ...telegram.auth import Account, current_account, sign_out
@@ -112,6 +115,13 @@ class TelegramTab(Adw.Bin):
     def channels(self) -> list[ChannelProfile]:
         """The channels in the list, in order."""
         return list(self._channels)
+
+    def restore_interrupted(self, job: dict) -> bool:
+        """Whether a run that a power cut (or a quit) ended can be gone on with: there is nothing to put back here.
+
+        The channels stay in the list and each one remembers how far it got, so Start goes on from there.
+        """
+        return self._worker is None and bool(self._channels)
 
     def cancel(self) -> None:
         """Stop the archive that is running, if any (used when the window is closed)."""
@@ -344,6 +354,9 @@ class TelegramTab(Adw.Bin):
         folder = self._output_dir
         jobs = [BatchJob(profile.id, profile.channel, self._preparer(profile, folder)) for profile in profiles]
         self._running = {profile.id: profile for profile in profiles}
+        # Noted for as long as the run lasts: a note still there at the next start means a power cut (or a quit)
+        # ended it. Each channel keeps how far it got, so pressing Start goes on from there.
+        pending.begin(TELEGRAM, {"channels": [profile.channel for profile in profiles]})
         self._lock(True)
         self._results.start(len(jobs))
         show_stop(self._action_button)
@@ -373,6 +386,7 @@ class TelegramTab(Adw.Bin):
 
     def _on_finished(self, results: list[JobResult]) -> None:
         self._worker = None
+        pending.finish(TELEGRAM)
         self._lock(False)
         show_start(self._action_button)
         self._results.finish(results)

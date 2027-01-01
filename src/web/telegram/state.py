@@ -16,10 +16,11 @@ continued, or needs the part to start over (see ``covers_from`` and ``PartFilter
 """
 
 import json
-import os
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+
+from atomic_file import write_atomically
 
 # What ``PartState.since`` holds for a part that began at the very first message of the channel. It is also what a
 # state file from before time periods existed means: every run then began there.
@@ -97,9 +98,8 @@ class StateStore:
     def save(self, key: str, state: ChannelState) -> None:
         """Write the state so that a crash while writing cannot leave half a file behind."""
         self._directory.mkdir(parents=True, exist_ok=True)
-        path = self._path(key)
-        temporary = path.with_name(path.name + ".tmp")
-        temporary.write_text(
+        write_atomically(
+            self._path(key),
             json.dumps(
                 {
                     "text": _saved(state.text),
@@ -108,9 +108,7 @@ class StateStore:
                 },
                 ensure_ascii=False,
             ),
-            encoding="utf-8",
         )
-        os.replace(temporary, path)
 
     def _path(self, key: str) -> Path:
         safe = "".join(character for character in key if character.isalnum() or character in "-_")

@@ -78,6 +78,12 @@ def history_dir() -> str:
     return os.path.join(base, APP_ID, "history")
 
 
+def pending_dir() -> str:
+    """Return the folder that remembers the jobs in progress: ``<data folder>/<application id>/pending``."""
+    base = os.environ.get("XDG_DATA_HOME") or fallback_base_dir("data")
+    return os.path.join(base, APP_ID, "pending")
+
+
 # --- Downloaded data ---
 def user_data_dir() -> str:
     """Return the folder for data the app downloads or generates, below the XDG data directory.

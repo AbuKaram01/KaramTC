@@ -8,6 +8,8 @@ import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from atomic_file import remove_leftover_temporaries, write_atomically
+
 from .models import Article
 
 _MAX_SLUG_LENGTH = 60
@@ -28,7 +30,10 @@ class ArticleStore:
         folder = self._site_folder(article.url)
         folder.mkdir(parents=True, exist_ok=True)
         path = folder / f"{_slugify(article.title)}-{_url_digest(article.url)}.md"
-        path.write_text(_render(article), encoding="utf-8")
+        # The file appears whole or not at all: a power cut in the middle of the write must not leave a half article
+        # that the next run would count as saved.
+        write_atomically(path, _render(article))
+        remove_leftover_temporaries(path)
         return path
 
     def _site_folder(self, url: str) -> Path:

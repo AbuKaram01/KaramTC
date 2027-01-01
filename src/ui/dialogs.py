@@ -8,6 +8,8 @@ Thin wrappers around Adw.Toast and Adw.AlertDialog, so that every window reports
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import gi
 
 gi.require_version("Gtk", "4.0")
@@ -18,12 +20,23 @@ from gi.repository import Adw
 TOAST_TIMEOUT_S = 3
 
 
-def show_toast(overlay: Adw.ToastOverlay, message: str, timeout: int = TOAST_TIMEOUT_S) -> None:
-    """Show *message* as a toast on *overlay* for *timeout* seconds."""
+def show_toast(
+    overlay: Adw.ToastOverlay, message: str, timeout: int = TOAST_TIMEOUT_S,
+    button: tuple[str, Callable[[], None]] | None = None,
+) -> Adw.Toast:
+    """Show *message* as a toast on *overlay* for *timeout* seconds (0 keeps it until it is dismissed).
+
+    *button* is a (label, function) pair: the toast then has a button with that label that calls the function.
+    """
     toast = Adw.Toast(title=message, timeout=timeout)
     # Messages may contain file names with "&" or "<", which markup parsing would reject or misrender.
     toast.set_use_markup(False)
+    if button is not None:
+        label, action = button
+        toast.set_button_label(label)
+        toast.connect("button-clicked", lambda _toast: action())
     overlay.add_toast(toast)
+    return toast
 
 
 def show_message_dialog(parent, heading: str, body: str) -> None:
