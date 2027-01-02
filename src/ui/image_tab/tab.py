@@ -55,13 +55,16 @@ class ImageTab(Gtk.Stack):
         show_toast: Shows a short message (the window owns the toast overlay).
         history: Where the images that were recognised are recorded (the history of this tool); None records nothing.
         on_history_recorded: Called after the history changed, so that an open history can show it.
+        on_finished: Called with a title and a text when a job ends, so that the window can tell the user (it is
+            not called when the user turned the tool's notifications off, or stopped the job).
     """
 
     def __init__(
         self, on_open_settings, on_busy_changed, show_toast, history: LocalHistory | None = None,
-        on_history_recorded=None,
+        on_history_recorded=None, on_finished=None,
     ):
         super().__init__()
+        self._on_finished = on_finished
         self._on_busy_changed = on_busy_changed
         self._show_toast = show_toast
         self._history = history
@@ -251,9 +254,11 @@ class ImageTab(Gtk.Stack):
 
         if error:
             dialogs.show_error_dialog(self.get_root(), error)
+            self._tell_finished("Reading the image failed", error)   # before _record forgets the image
             self._record("error", f"Error: {error}")
         elif not result or not result.text:
             self._show_toast("No text found in the image")
+            self._tell_finished("No text found in the image", "")
             self._record("done", "No text found")
         else:
             self._searchable_pdf = result.pdf_bytes
@@ -261,8 +266,16 @@ class ImageTab(Gtk.Stack):
             recovery.keep(self._job_image or self._image_path or "", result.text, result.confidence, result.pdf_bytes)
             self._result.show_result(result.text, bool(result.pdf_bytes), result.confidence)
             self.set_visible_child_name(_RESULT)
+            self._tell_finished("Image text ready", _describe_result(result))
             self._record("done", _describe_result(result))
         return GLib.SOURCE_REMOVE
+
+    def _tell_finished(self, headline: str, detail: str) -> None:
+        """Tell the user that the reading ended, if this tool's switch for that is on (see ui.notifications)."""
+        if self._on_finished is None or not saved_settings.notify_when_done(IMAGE):
+            return
+        name = os.path.basename(self._job_image) if self._job_image else ""
+        self._on_finished(f"Textrium: {headline}", " \u00b7 ".join(part for part in (name, detail) if part))
 
     # --- The history ---
 

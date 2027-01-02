@@ -18,6 +18,10 @@ on your computer.
   sites and channels you name.
 * **Hybrid PDF extraction:** Pages with a real text layer are read
   directly, instantly and exactly. Only scanned pages go through OCR.
+* **Tells you when a job is done:** Every tool can notify you when it finishes,
+  with a switch of its own in its settings. Jobs of other tools are shown in the
+  window; with Textrium in the background you get a desktop notification, and a
+  click on it opens that tool.
 * **Safe against power loss:** Finished work is forced onto the disk as it is
   made, and what a power cut interrupted is offered again at the next start.
 * **Resumable:** A stopped PDF, transcription or archive continues where

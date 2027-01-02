@@ -68,13 +68,16 @@ class PdfTab(Adw.Bin):
             settings while one runs.
         history: Where the extractions that ended are recorded (the history of this tool); None records nothing.
         on_history_recorded: Called after something was recorded, so that an open history can show it.
+        on_finished: Called with a title and a text when a job ends, so that the window can tell the user (it is
+            not called when the user turned the tool's notifications off, or stopped the job).
     """
 
     def __init__(
         self, on_settings_changed=None, on_running_changed=None, history: LocalHistory | None = None,
-        on_history_recorded=None, on_open_settings=None,
+        on_history_recorded=None, on_open_settings=None, on_finished=None,
     ):
         super().__init__()
+        self._on_finished = on_finished
         self._on_open_settings = on_open_settings
         self._on_settings_changed = on_settings_changed
         self._on_running_changed = on_running_changed
@@ -549,8 +552,16 @@ class PdfTab(Adw.Bin):
         self._set_mode(_MODE_DONE)
         self._toast("Book extracted successfully ✓")
         outputs = tuple(path for path in (result.txt_path, result.pdf_path) if path)
+        self._tell_finished("PDF extraction finished", _describe_done(result))   # before _record forgets the job
         self._record("done", _describe_done(result), outputs)
         return GLib.SOURCE_REMOVE
+
+    def _tell_finished(self, headline: str, detail: str) -> None:
+        """Tell the user that the extraction ended, if this tool's switch for that is on (see ui.notifications)."""
+        if self._on_finished is None or not saved_settings.notify_when_done(PDF):
+            return
+        name = os.path.basename(self._job[0]) if self._job else ""
+        self._on_finished(f"Textrium: {headline}", f"{name} \u00b7 {detail}" if name else detail)
 
     def _on_book_cancelled(self) -> bool:
         self._set_running(False)
@@ -564,6 +575,7 @@ class PdfTab(Adw.Bin):
         self._set_running(False)
         self._check_resume()
         self._set_mode(_MODE_SELECT)
+        self._tell_finished("PDF extraction failed", message)
         self._record("error", f"Error: {message}{self._can_be_resumed()}")
         # Only promise a Resume if there really is a saved job: failures before the first page (unreadable PDF, no
         # usable text, folder not writable, ...) leave nothing to resume.

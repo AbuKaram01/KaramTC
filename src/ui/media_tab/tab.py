@@ -66,13 +66,16 @@ class MediaTab(Adw.Bin):
         on_open_speech_settings: Opens the Audio/Video Settings dialog.
         history: Where the transcriptions that ended are recorded (the history of this tool); None records nothing.
         on_history_recorded: Called after something was recorded, so that an open history can show it.
+        on_finished: Called with a title and a text when a job ends, so that the window can tell the user (it is
+            not called when the user turned the tool's notifications off, or stopped the job).
     """
 
     def __init__(
         self, on_running_changed=None, on_open_speech_settings=None, history: LocalHistory | None = None,
-        on_history_recorded=None,
+        on_history_recorded=None, on_finished=None,
     ):
         super().__init__()
+        self._on_finished = on_finished
         self._on_running_changed = on_running_changed
         self._on_open_speech_settings = on_open_speech_settings
         self._history = history
@@ -382,8 +385,16 @@ class MediaTab(Adw.Bin):
         self._done_page.show_result(result)
         self._set_mode(_MODE_DONE)
         self._toast("Transcription saved ✓")
+        self._tell_finished("Transcription finished", _describe_done(result))   # before _record forgets the job
         self._record("done", _describe_done(result), (result.output_path,))
         return GLib.SOURCE_REMOVE
+
+    def _tell_finished(self, headline: str, detail: str) -> None:
+        """Tell the user that the transcription ended, if this tool's switch for that is on (see ui.notifications)."""
+        if self._on_finished is None or not saved_settings.notify_when_done(MEDIA):
+            return
+        name = os.path.basename(self._job[0]) if self._job else ""
+        self._on_finished(f"Textrium: {headline}", f"{name} \u00b7 {detail}" if name else detail)
 
     def _on_cancelled(self) -> bool:
         self._set_running(False)
@@ -399,6 +410,7 @@ class MediaTab(Adw.Bin):
     def _on_error(self, message: str) -> bool:
         self._set_running(False)
         self._set_mode(_MODE_SELECT)
+        self._tell_finished("Transcription failed", message)
         self._record("error", f"Error: {message}")
         dialogs.show_message_dialog(self.get_root(), "Transcription error", message)
         return GLib.SOURCE_REMOVE

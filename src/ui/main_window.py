@@ -28,6 +28,7 @@ from ui.history_dialog import HistoryDialog
 from ui.image_tab import ImageTab
 from ui.install_warning import build_install_warning_page
 from ui.media_tab import MediaTab
+from ui.notifications import JobNotifier
 from ui.ocr_settings import present_ocr_settings
 from ui.pdf_tab import PdfTab
 from ui.platform_support import windows_support
@@ -101,7 +102,7 @@ class OcrWindow(Adw.ApplicationWindow):
         # The history of each tool. A window made without the application (a test) makes its own.
         self._histories = getattr(self.get_application(), "histories", None) or build_histories()
         self._history_dialogs: dict[str, HistoryDialog | None] = {tool: None for tool in LOCAL_TOOLS}
-        self._web = WebTabs(self, self.show_toast, self._select_tab)
+        self._web = WebTabs(self, self.show_toast, self._select_tab, self._notify_finished)
         self.set_default_size(*self._size_that_fits_the_screen(*saved_settings.window_size()))
         self.set_size_request(*saved_settings.WINDOW_MIN_SIZE)
         if saved_settings.window_maximized():
@@ -125,14 +126,25 @@ class OcrWindow(Adw.ApplicationWindow):
         self.connect("map", self._on_map)
         self._tesseract_installed = is_installed()
         self._select_tab(self._remembered_tab(), remember=False)
+        self._notifier = JobNotifier(self, lambda: self._current_tab, self.show_toast, self.show_tool)
         self._recover_interrupted_jobs()
         # Connected last, so restoring the window above doesn't count as the user changing it.
         for signal in ("notify::default-width", "notify::default-height", "notify::maximized"):
             self.connect(signal, self._on_window_state_changed)
 
-    def show_toast(self, message: str) -> None:
-        """Show *message* as a toast over the window content."""
-        dialogs.show_toast(self._toast_overlay, message)
+    def show_toast(self, message: str, timeout: int = dialogs.TOAST_TIMEOUT_S, button=None) -> None:
+        """Show *message* as a toast over the window content (with a (label, function) button if one is given)."""
+        dialogs.show_toast(self._toast_overlay, message, timeout, button)
+
+    def show_tool(self, tool: str) -> None:
+        """Show a tool and bring the window forward (what a click on the notification of a finished job does)."""
+        if tool in TOOLS:          # the name comes from a notification, which may be an old one
+            self._select_tab(tool)
+        self.present()
+
+    def _notify_finished(self, tool: str, title: str, body: str) -> None:
+        """Tell the user that a job of *tool* ended, in the way that fits where they are (see ``ui.notifications``)."""
+        self._notifier.notify(tool, title, body)
 
     # --- What a power cut (or a quit in the middle of a job) interrupted ---
 
@@ -270,17 +282,20 @@ class OcrWindow(Adw.ApplicationWindow):
             on_settings_changed=self._on_ocr_settings_changed,
             on_running_changed=self._update_settings_access,
             history=self._histories[PDF], on_history_recorded=lambda: self._refresh_history_dialog(PDF),
+            on_finished=lambda title, body: self._notify_finished(PDF, title, body),
         )
         self._image_tab = ImageTab(
             on_open_settings=lambda: self._open_settings(IMAGE),
             on_busy_changed=self._update_settings_access,
             show_toast=self.show_toast,
             history=self._histories[IMAGE], on_history_recorded=lambda: self._refresh_history_dialog(IMAGE),
+            on_finished=lambda title, body: self._notify_finished(IMAGE, title, body),
         )
         self._media_tab = MediaTab(
             on_running_changed=self._update_settings_access,
             on_open_speech_settings=lambda: self._open_settings(MEDIA),
             history=self._histories[MEDIA], on_history_recorded=lambda: self._refresh_history_dialog(MEDIA),
+            on_finished=lambda title, body: self._notify_finished(MEDIA, title, body),
         )
         self._tab_stack.add_named(self._pdf_tab, _TAB_PDF)
         self._tab_stack.add_named(self._image_tab, _TAB_IMAGE)

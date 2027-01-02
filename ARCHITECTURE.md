@@ -118,6 +118,17 @@ continue, or restart only the part whose settings changed.
   synced. Downloads use `.part` files that are synced before they get their
   real name. A damaged JSON file is set aside; one that the system refuses
   for a moment (Windows) is not damaged and is left alone or tried again.
+* **Finished-job notifications.** A tool reports the end of a job through a
+  callback (`on_finished`, or `Host.notify_finished` for the web tabs); the
+  window's `JobNotifier` (`ui/notifications.py`) decides where to say it: nowhere
+  when the user is looking at that tool, a message with a *Show* button when the
+  window is in front on another tool, a desktop notification (a toast on
+  Windows) when it is not. Every tool has its own notification id
+  (`job-finished-<tool>`) so simultaneous jobs do not replace each other, a click
+  runs `app.show-tool` with the tool name, and the notifications are withdrawn
+  when the window comes back. A job the user stopped is not announced. The
+  switch is `<tool>_notify_when_done` (PDF, Image, Audio/Video) or the web
+  settings of Articles and Telegram; all default to on.
 * **Power loss.** What each tool has finished is on the disk, and what it was
   in the middle of is offered again at the next start. PDF keeps a progress
   file and the text of every page; Audio/Video syncs every segment to its

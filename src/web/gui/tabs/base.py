@@ -16,7 +16,7 @@ class Host:
     """The few things a tab needs from the window around it."""
 
     notify: Callable[[str], None]  # a short message at the bottom of the window (a toast)
-    notify_finished: Callable[[str, str], None]  # a desktop notification: title and text
+    notify_finished: Callable[[str, str], None]  # tells the user a job ended (title and text); the window chooses how
     open_folder: Callable[[str], None]
 
 

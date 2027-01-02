@@ -27,7 +27,6 @@ from gi.repository import Adw, Gio, Gtk
 
 from tools import ARTICLES, TELEGRAM
 from ui.history_dialog import HistoryDialog, HistoryRow
-from ui.platform_support import windows_support
 from ui.web_missing import ARTICLES_PACKAGES, TELEGRAM_PACKAGES, build_packages_missing_page
 from web.core.history import ArticleHistory, HistoryEntry, TelegramHistory, TelegramHistoryEntry
 from web.gui.browser_download import BrowserDownloads
@@ -37,9 +36,6 @@ from web.gui.tabs.base import Host
 from web.gui.telegram_presentation import describe_telegram_entry, telegram_entry_tooltip
 
 TAB_IDS = (ARTICLES, TELEGRAM)
-
-# The id of the desktop notification that tells the user a job is finished (a newer one replaces it).
-_NOTIFICATION_ID = "job-finished"
 
 
 @dataclass(frozen=True)
@@ -126,16 +122,19 @@ class WebTabs:
         window: Adw.ApplicationWindow,
         show_toast: Callable[[str], None],
         select_tab: Callable[[str], None],
+        notify_finished: Callable[[str, str, str], None],
     ):
         """
         Args:
             window: The main window: what dialogs are shown over, and what a notification brings forward.
             show_toast: Shows a short message at the bottom of the window.
             select_tab: Shows the tab with that id.
+            notify_finished: Tells the user that a job ended: the tab id, the title and the text.
         """
         self._window = window
         self._show_toast = show_toast
         self._select_tab = select_tab
+        self._notify_finished = notify_finished
         # What the tabs share with the application. A window made without the application (a test) makes its own.
         application = window.get_application()
         histories = getattr(application, "histories", None) or {}
@@ -187,7 +186,7 @@ class WebTabs:
                 lambda: self._recheck(tab),
             ))
             return None
-        host = Host(self._show_toast, self._notify_finished, self._open_folder)
+        host = Host(self._show_toast, lambda title, body: self._notify_finished(tab, title, body), self._open_folder)
         built = tab_class(
             host, history=self.histories[tab], on_history_recorded=lambda: self._refresh_history_dialog(tab),
         )
@@ -271,22 +270,6 @@ class WebTabs:
         return True
 
     # --- What the tabs ask of the window ---
-
-    def _notify_finished(self, title: str, body: str) -> None:
-        """Tell the user, with a desktop notification, that a job ended while the window is not in front."""
-        if self._window.is_active():
-            return
-        # GLib has no notification backend on Windows, so a Windows toast is used there.
-        windows = windows_support()
-        if windows is not None and windows.send_toast(title, body):
-            return
-        notification = Gio.Notification.new(title)
-        notification.set_body(body)
-        # Clicking the notification brings the window forward.
-        notification.set_default_action("app.show-window")
-        application = self._window.get_application()
-        if application is not None:
-            application.send_notification(_NOTIFICATION_ID, notification)
 
     def _open_folder(self, folder: str) -> None:
         Gtk.show_uri(self._window, Gio.File.new_for_path(folder).get_uri(), 0)

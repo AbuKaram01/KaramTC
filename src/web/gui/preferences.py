@@ -42,7 +42,8 @@ def _spin_row(title: str, subtitle: str, value: float, bounds: tuple[float, floa
 def _notifications_group(config: AppConfig, setting: str) -> Adw.PreferencesGroup:
     group = Adw.PreferencesGroup(title="Notifications")
     group.add(_switch_row(
-        "Notify me when it finishes", "A desktop notification, only when Textrium is not in front",
+        "Notify me when it finishes",
+        "Tells you when a job ends while you are looking at another tool or another window",
         getattr(config, setting), setting,
     ))
     return group

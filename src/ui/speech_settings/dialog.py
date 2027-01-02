@@ -19,6 +19,7 @@ from core.media import DEVICE_AUTO, DEVICE_CPU, DEVICE_GPU, DEVICES
 from tools import MEDIA, label
 from ui import saved_settings
 from ui.history_settings import history_group
+from ui.notify_settings import notifications_group
 from ui.speech_settings.model_group import ModelGroup
 from ui.widgets import string_list, switch_row
 
@@ -78,6 +79,7 @@ class SpeechSettingsDialog(Adw.PreferencesDialog):
         page.add(self._model.group)
         page.add(self._build_performance_group())
         page.add(self._build_progress_group())
+        page.add(notifications_group(MEDIA))
         page.add(history_group(MEDIA, history, self, lambda message: self._toast(message, None)))
         self.connect("closed", lambda *_: self._model.cancel_download())
 

@@ -223,6 +223,16 @@ def window_maximized() -> bool:
     return bool(app_settings.get(WINDOW_MAXIMIZED, False))
 
 
+def notify_key(tool: str) -> str:
+    """The setting that says whether a tool tells the user that a job ended."""
+    return f"{tool}_notify_when_done"
+
+
+def notify_when_done(tool: str) -> bool:
+    """Whether the tool tells the user that a job ended (on unless the user turned it off)."""
+    return bool(app_settings.get(notify_key(tool), True))
+
+
 def history_enabled_key(tool: str) -> str:
     """The setting that says whether a tool keeps a history."""
     return f"{tool}_history_enabled"

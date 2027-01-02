@@ -1339,13 +1339,14 @@ def test_a_finished_web_job_is_told_by_a_desktop_notification_only_when_the_wind
     app, window = make_window()
     sent = []
     monkeypatch.setattr(app, "send_notification", lambda notification_id, notification: sent.append(notification_id))
+    window._select_tab(ARTICLES_TAB)
     monkeypatch.setattr(window, "is_active", lambda: True)
-    window._web._notify_finished("Textrium: Done", "Saved 1")
-    assert sent == []
+    window._notify_finished(ARTICLES_TAB, "Textrium: Done", "Saved 1")
+    assert sent == []                                   # the user is looking at it
     monkeypatch.setattr(window, "is_active", lambda: False)
-    window._web._notify_finished("Textrium: Done", "Saved 1")
-    assert sent == ["job-finished"]
-    assert app.lookup_action("show-window") is not None        # what a click on the notification runs
+    window._notify_finished(ARTICLES_TAB, "Textrium: Done", "Saved 1")
+    assert sent == ["job-finished-articles"]
+    assert app.lookup_action("show-tool") is not None   # what a click on the notification runs
 
 
 def test_a_web_tab_whose_packages_are_missing_shows_the_install_page_and_works_after_a_check(

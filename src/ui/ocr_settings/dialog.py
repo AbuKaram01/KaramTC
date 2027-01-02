@@ -18,6 +18,7 @@ from gi.repository import Adw
 from providers.engine_settings import SYSTEM_LANG_SOURCE
 from tools import PDF, label
 from ui.history_settings import history_group
+from ui.notify_settings import notifications_group
 from ui.ocr_settings.engine_group import EngineGroup
 from ui.ocr_settings.groups import LanguageSourceGroup, PageImagesGroup, PerformanceGroup
 from ui.ocr_settings.language_manager import LanguageManagerDialog
@@ -86,6 +87,7 @@ class OcrSettingsDialog(Adw.PreferencesDialog):
         if tool == PDF:
             groups.append(PageImagesGroup().group)
         groups.append(self._engine.group)
+        groups.append(notifications_group(tool))
         groups.append(history_group(tool, history, self, self._toast))
         for group in groups:
             page.add(group)
